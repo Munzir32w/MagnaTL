@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,18 +47,27 @@ private fun App() {
             .getOrDefault(false)
     }
     var selected by rememberSaveable { mutableIntStateOf(0) }
+    val vm: LibraryViewModel = viewModel()
+    var comicId by rememberSaveable { mutableStateOf<Long?>(null) }
     MaterialTheme(colorScheme = colors) {
         Scaffold(bottomBar = {
             NavigationBar {
                 tabs.forEachIndexed { i, (title, icon, _) ->
-                    NavigationBarItem(selected == i, { selected = i }, { Icon(icon, null) }, label = { Text(title) })
+                    NavigationBarItem(selected == i, { selected = i; comicId = null }, { Icon(icon, null) }, label = { Text(title) })
                 }
             }
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                Arrangement.Center, Alignment.CenterHorizontally) {
-                Text(tabs[selected].first, style = MaterialTheme.typography.headlineMedium)
-                Text(if (selected == 3) "Rust core: ${if (coreOk) "aktif" else "gagal dimuat"}" else tabs[selected].third)
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                val open = comicId
+                when {
+                    open != null -> DetailScreen(vm, open) { comicId = null }
+                    selected < 2 -> ComicsScreen(vm, selected == 1) { comicId = it }
+                    else -> Column(Modifier.fillMaxSize().padding(24.dp),
+                        Arrangement.Center, Alignment.CenterHorizontally) {
+                        Text(tabs[selected].first, style = MaterialTheme.typography.headlineMedium)
+                        Text(if (selected == 3) "Rust core: ${if (coreOk) "aktif" else "gagal dimuat"}" else tabs[selected].third)
+                    }
+                }
             }
         }
     }

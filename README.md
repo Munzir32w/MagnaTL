@@ -1,6 +1,6 @@
 # Manga Translator
 
-Status: Phase 1 (fondasi). Import ZIP, OCR, terjemahan, dan reader belum ada.
+Status: Phase 2 (import ZIP dan library). OCR, terjemahan, dan reader belum ada.
 
 ## Build
     git init -b main && git add . && git commit -m "Phase 1"
