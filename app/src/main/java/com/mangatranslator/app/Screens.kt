@@ -1,6 +1,14 @@
 package com.mangatranslator.app
 
+import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -37,10 +45,10 @@ fun ComicsScreen(vm: LibraryViewModel, library: Boolean, open: (Long) -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.spacedBy(8.dp)) {
         Button({
-            if (vm.importing) vm.cancel()
+            if (vm.busy) vm.cancel()
             else picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
-        }) { Text(if (vm.importing) "Batalkan" else "Import ZIP") }
-        if (vm.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }) { Text(if (vm.busy) "Batalkan" else "Import ZIP") }
+        if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (vm.message.isNotEmpty()) Text(vm.message)
         if (library) {
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Cari") }, singleLine = true)
@@ -67,6 +75,9 @@ fun DetailScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
     var newTitle by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
+    var viewing by remember { mutableStateOf<Long?>(null) }
+    pages.firstOrNull { it.id == viewing }?.let { TextScreen(vm, it) { viewing = null }; return }
+
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text(comic.title, style = MaterialTheme.typography.titleLarge)
         Text("${pages.size} halaman, ${comic.sourceLang} ke ${comic.targetLang}, progres ${comic.progress}%")
@@ -75,6 +86,15 @@ fun DetailScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
             TextButton({ newTitle = comic.title }) { Text("Ubah judul") }
             TextButton({ confirmDelete = true }) { Text("Hapus") }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val languages = listOf("auto", "ja", "zh", "en", "ko")
+            TextButton({ vm.setLanguage(comic, languages[(languages.indexOf(comic.sourceLang) + 1) % languages.size]) },
+                enabled = !vm.busy) { Text("Bahasa: ${comic.sourceLang}") }
+            Button({ if (vm.busy) vm.cancel() else vm.scan(comic) }) {
+                Text(if (vm.busy) "Batalkan" else if (vm.hasModel) "Pindai teks" else "Unduh model (95 MB) dan pindai")
+            }
+        }
+        Text(vm.message)
         LazyVerticalGrid(GridCells.Adaptive(104.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(pages, key = { it.id }) { page -> Thumb(page.path, "Hal ${page.position + 1}") { selected = page } }
         }
@@ -83,7 +103,12 @@ fun DetailScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
     selected?.let { page ->
         AlertDialog({ selected = null },
             title = { Text("Halaman ${page.position + 1}") },
-            confirmButton = { TextButton({ vm.update(comic.copy(cover = page.path)); selected = null }) { Text("Jadikan cover") } },
+            confirmButton = {
+                Row {
+                    TextButton({ viewing = page.id; selected = null }) { Text("Lihat teks") }
+                    TextButton({ vm.update(comic.copy(cover = page.path)); selected = null }) { Text("Jadikan cover") }
+                }
+            },
             dismissButton = { TextButton({ vm.delete(comic, page, pages); selected = null }) { Text("Hapus halaman") } })
     }
     newTitle?.let { value ->
@@ -98,4 +123,28 @@ fun DetailScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
         title = { Text("Hapus komik ini?") },
         confirmButton = { TextButton({ vm.delete(comic); close() }) { Text("Hapus") } },
         dismissButton = { TextButton({ confirmDelete = false }) { Text("Batal") } })
+}
+
+@Composable
+private fun TextScreen(vm: LibraryViewModel, page: Page, close: () -> Unit) {
+    BackHandler(onBack = close)
+    val blocks by remember(page.id) { vm.dao.blocks(page.id) }.collectAsState(emptyList())
+    val size = remember(page.path) {
+        BitmapFactory.Options().apply { inJustDecodeBounds = true; BitmapFactory.decodeFile(page.path, this) }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TextButton(close) { Text("Kembali") }
+        Box(Modifier.fillMaxWidth().aspectRatio(size.outWidth.toFloat() / size.outHeight)) {
+            AsyncImage(File(page.path), null, Modifier.fillMaxSize())
+            Canvas(Modifier.fillMaxSize()) {
+                val s = this.size.width / size.outWidth
+                blocks.forEach {
+                    drawRect(Color.Red, Offset(it.x1 * s, it.y1 * s), Size((it.x2 - it.x1) * s, (it.y2 - it.y1) * s),
+                        style = Stroke(2.dp.toPx()))
+                }
+            }
+        }
+        if (!page.ocrDone) Text("Halaman belum dipindai", Modifier.padding(16.dp))
+        blocks.forEach { Text("${it.position + 1}. ${it.text}", Modifier.padding(16.dp, 4.dp)) }
+    }
 }

@@ -15,9 +15,9 @@ import java.io.File
 import java.util.UUID
 
 class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
-    val dao = Room.databaseBuilder(app, AppDb::class.java, "library.db").build().dao()
+    val dao = Room.databaseBuilder(app, AppDb::class.java, "library.db").addMigrations(MIGRATION_1_2).build().dao()
     val comics = dao.comics().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    var importing by mutableStateOf(false)
+    var busy by mutableStateOf(false)
         private set
     var message by mutableStateOf("")
         private set
@@ -26,8 +26,8 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     fun cancel() { job?.cancel() }
 
     fun import(uri: Uri) {
-        if (importing) return
-        importing = true
+        if (busy) return
+        busy = true
         message = "Mengekstrak..."
         job = viewModelScope.launch {
             val dir = File(app.filesDir, "comics/${UUID.randomUUID()}")
@@ -50,7 +50,50 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 message = "Impor gagal: ${e.message}"
             } finally {
                 if (!saved) withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
-                importing = false
+                busy = false
+            }
+        }
+    }
+
+    private val model = File(app.filesDir, "models/comictextdetector.onnx")
+    val hasModel get() = model.exists()
+
+    fun setLanguage(comic: Comic, lang: String) { viewModelScope.launch { dao.resetScan(comic.id, lang) } }
+
+    // shortcut: runs while the app process lives; move to WorkManager in Phase 7. Finished pages are kept.
+    fun scan(comic: Comic) {
+        if (busy) return
+        busy = true
+        message = "Menyiapkan..."
+        job = viewModelScope.launch {
+            try {
+                withContext(Dispatchers.Default) {
+                    if (!model.exists()) withContext(Dispatchers.IO) {
+                        downloadModel(model, { message = "Mengunduh model $it%" }, { ensureActive() })
+                    }
+                    val pages = dao.pageList(comic.id)
+                    Scanner(model, comic.sourceLang).use { scanner ->
+                        pages.forEachIndexed { i, page ->
+                            ensureActive()
+                            message = "Memindai ${i + 1}/${pages.size}"
+                            if (!page.ocrDone) {
+                                val found = scanner.scan(page.path) { ensureActive() }
+                                dao.saveBlocks(page.id, found.mapIndexed { n, (box, text) ->
+                                    TextBlock(pageId = page.id, position = n, x1 = box.x1, y1 = box.y1, x2 = box.x2, y2 = box.y2, text = text)
+                                })
+                            }
+                            dao.setScan(comic.id, scanner.lang, "Dipindai ${i + 1}/${pages.size}")
+                        }
+                    }
+                }
+                message = "Pindai selesai"
+            } catch (e: CancellationException) {
+                message = "Pindai dibatalkan"
+                throw e
+            } catch (e: Exception) {
+                message = "Pindai gagal: ${e.message}"
+            } finally {
+                busy = false
             }
         }
     }
@@ -69,6 +112,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     fun update(comic: Comic) { viewModelScope.launch { dao.update(comic) } }
 
     fun delete(comic: Comic) {
+        cancel()
         viewModelScope.launch(Dispatchers.IO) {
             dao.delete(comic)
             File(comic.cover).parentFile?.deleteRecursively()
