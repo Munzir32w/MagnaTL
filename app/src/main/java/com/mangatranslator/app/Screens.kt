@@ -87,6 +87,10 @@ fun DetailScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
             TextButton({ confirmDelete = true }) { Text("Hapus") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ vm.scan(comic, translate = true) }, enabled = !vm.busy) { Text("Terjemahkan") }
+            TextButton({ vm.clearTranslations(comic) }, enabled = !vm.busy) { Text("Hapus terjemahan") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val languages = listOf("auto", "ja", "zh", "en", "ko")
             TextButton({ vm.setLanguage(comic, languages[(languages.indexOf(comic.sourceLang) + 1) % languages.size]) },
                 enabled = !vm.busy) { Text("Bahasa: ${comic.sourceLang}") }
@@ -147,6 +151,8 @@ private fun TextScreen(vm: LibraryViewModel, page: Page, close: () -> Unit) {
             }
         }
         if (!page.ocrDone) Text("Halaman belum dipindai", Modifier.padding(16.dp))
-        blocks.forEach { Text("${it.position + 1}. ${it.text}", Modifier.padding(16.dp, 4.dp)) }
+        blocks.forEach { Text("${it.position + 1}. ${it.text}", Modifier.padding(16.dp, 4.dp))
+            if (it.translation.isNotEmpty()) Text(it.translation, Modifier.padding(16.dp, 0.dp), MaterialTheme.colorScheme.primary)
+        }
     }
 }

@@ -1,0 +1,81 @@
+package com.mangatranslator.app
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+class Settings(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var provider: String
+        get() = prefs.getString("provider", "gemini")!!
+        set(value) = prefs.edit().putString("provider", value).apply()
+    var target: String
+        get() = prefs.getString("target", "id")!!
+        set(value) = prefs.edit().putString("target", value).apply()
+    var model: String
+        get() = prefs.getString("model", "gemini-3.5-flash-lite")!!
+        set(value) = prefs.edit().putString("model", value).apply()
+
+    /** Encrypted with an AES key that never leaves the Android Keystore. */
+    var apiKey: String
+        get() = runCatching {
+            val data = Base64.decode(prefs.getString("apiKey", null)!!, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, data, 0, 12))
+            String(cipher.doFinal(data, 12, data.size - 12))
+        }.getOrDefault("")
+        set(value) {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, secret())
+            val data = cipher.iv + cipher.doFinal(value.toByteArray())
+            prefs.edit().putString("apiKey", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
+        }
+
+    private fun secret(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey("api", null) as SecretKey?)?.let { return it }
+        val spec = KeyGenParameterSpec.Builder("api", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
+    }
+}
+
+@Composable
+fun SettingsScreen(settings: Settings, coreOk: Boolean) {
+    var provider by remember { mutableStateOf(settings.provider) }
+    var target by remember { mutableStateOf(settings.target) }
+    var model by remember { mutableStateOf(settings.model) }
+    var key by remember { mutableStateOf(settings.apiKey) }
+    var saved by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(8.dp)) {
+        TextButton({ provider = if (provider == "gemini") "gtx" else "gemini"; settings.provider = provider }) {
+            Text("Provider: ${if (provider == "gemini") "Gemini" else "Google GTX"}")
+        }
+        TextButton({ target = if (target == "id") "en" else "id"; settings.target = target }) { Text("Bahasa tujuan: $target") }
+        if (provider == "gemini") {
+            OutlinedTextField(key, { key = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("Gemini API key") },
+                singleLine = true, visualTransformation = PasswordVisualTransformation())
+            OutlinedTextField(model, { model = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("Model ID") }, singleLine = true)
+            Button({ settings.apiKey = key.trim(); settings.model = model.trim(); saved = "Tersimpan" }) { Text("Simpan") }
+            Text(saved)
+        } else Text("Endpoint GTX tidak resmi. Bisa dibatasi atau berubah sewaktu-waktu.")
+        Text("Rust core: ${if (coreOk) "aktif" else "gagal dimuat"}")
+    }
+}

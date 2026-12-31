@@ -15,7 +15,7 @@ import java.io.File
 import java.util.UUID
 
 class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
-    val dao = Room.databaseBuilder(app, AppDb::class.java, "library.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().dao()
+    val dao = Room.databaseBuilder(app, AppDb::class.java, "library.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().dao()
     val comics = dao.comics().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     var busy by mutableStateOf(false)
         private set
@@ -60,9 +60,26 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun setLanguage(comic: Comic, lang: String) { viewModelScope.launch { dao.resetScan(comic.id, lang) } }
 
+    val settings = Settings(app)
+
+    private fun translator(): Translator =
+        if (settings.provider == "gtx") GtxTranslator() else GeminiTranslator(settings.apiKey, settings.model)
+
+    fun clearTranslations(comic: Comic) {
+        viewModelScope.launch {
+            dao.clearTranslations(comic.id)
+            dao.setTranslation(comic.id, comic.targetLang, "Dipindai", 0)
+            message = "Terjemahan dihapus"
+        }
+    }
+
     // shortcut: runs while the app process lives; move to WorkManager in Phase 7. Finished pages are kept.
-    fun scan(comic: Comic) {
+    fun scan(comic: Comic, translate: Boolean = false) {
         if (busy) return
+        if (translate && settings.provider == "gemini" && settings.apiKey.isBlank()) {
+            message = "Isi Gemini API key di Settings"
+            return
+        }
         busy = true
         message = "Menyiapkan..."
         job = viewModelScope.launch {
@@ -70,7 +87,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) {
                     if (!model.exists()) downloadDetector(model, { message = "Mengunduh model $it%" }, { ensureActive() })
                     val pages = dao.pageList(comic.id)
-                    Scanner(model, comic.sourceLang, { message = it }).use { scanner ->
+                    val source = Scanner(model, comic.sourceLang, { message = it }).use { scanner ->
                         pages.forEachIndexed { i, page ->
                             ensureActive()
                             message = "Memindai ${i + 1}/${pages.size}"
@@ -83,14 +100,40 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                             }
                             dao.setScan(comic.id, scanner.lang, "Dipindai ${i + 1}/${pages.size}")
                         }
+                        scanner.lang
                     }
+                    if (!translate) {
+                        message = "Pindai selesai"
+                        return@withContext
+                    }
+                    val target = settings.target
+                    if (comic.targetLang != target) dao.clearTranslations(comic.id)
+                    val translator = translator()
+                    var failed = 0
+                    pages.forEachIndexed { i, page ->
+                        ensureActive()
+                        message = "Menerjemahkan ${i + 1}/${pages.size}"
+                        val todo = dao.blockList(page.id).filter { it.translation.isEmpty() }
+                        if (todo.isNotEmpty()) try {
+                            val result = withRetry { translator.translate(todo.map { it.text }, source, target) }
+                            dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // A bad key or model ID would fail every page, so stop.
+                            if (e is HttpError && e.code in listOf(400, 401, 403, 404)) throw e
+                            failed++
+                        }
+                        val done = i + 1 - failed
+                        dao.setTranslation(comic.id, target, "Diterjemahkan $done/${pages.size}", done * 100 / pages.size)
+                    }
+                    message = if (failed == 0) "Terjemahan selesai" else "$failed halaman gagal. Ketuk Terjemahkan untuk mengulang."
                 }
-                message = "Pindai selesai"
             } catch (e: CancellationException) {
-                message = "Pindai dibatalkan"
+                message = "Dibatalkan"
                 throw e
             } catch (e: Exception) {
-                message = "Pindai gagal: ${e.message}"
+                message = "Gagal: ${e.message}"
             } finally {
                 busy = false
             }

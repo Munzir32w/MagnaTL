@@ -1,6 +1,6 @@
 # Manga Translator
 
-Status: Phase 3 (deteksi teks dan OCR). Model detektor: comic-text-detector (GPL-3.0). Terjemahan, terjemahan, dan reader belum ada.
+Status: Phase 3 (deteksi teks dan OCR). Model detektor: comic-text-detector (GPL-3.0). Phase 4: terjemahan Gemini atau Google GTX (API key diisi di Settings). Teks hasil di gambar terjemahan, dan reader belum ada.
 
 ## Build
     git init -b main && git add . && git commit -m "Phase 1"

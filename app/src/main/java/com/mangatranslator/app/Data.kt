@@ -27,7 +27,8 @@ data class Page(@PrimaryKey(autoGenerate = true) val id: Long = 0, val comicId: 
 )
 data class TextBlock(@PrimaryKey(autoGenerate = true) val id: Long = 0, val pageId: Long, val position: Int,
     val x1: Int, val y1: Int, val x2: Int, val y2: Int, val text: String,
-    val bx1: Int = 0, val by1: Int = 0, val bx2: Int = 0, val by2: Int = 0)
+    val bx1: Int = 0, val by1: Int = 0, val bx2: Int = 0, val by2: Int = 0,
+    val translation: String = "")
 
 val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
     override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -41,6 +42,12 @@ val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
     override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
         for (c in listOf("bx1", "by1", "bx2", "by2"))
             db.execSQL("ALTER TABLE `TextBlock` ADD COLUMN `$c` INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `TextBlock` ADD COLUMN `translation` TEXT NOT NULL DEFAULT ''")
     }
 }
 
@@ -69,6 +76,12 @@ interface ComicDao {
     @Transaction
     suspend fun resetScan(id: Long, lang: String) { deleteBlocks(id); unmark(id); setScan(id, lang, "Diimpor") }
 
+    @Query("SELECT * FROM textblock WHERE pageId = :pageId ORDER BY position") suspend fun blockList(pageId: Long): List<TextBlock>
+    @Update suspend fun updateBlocks(blocks: List<TextBlock>)
+    @Query("UPDATE textblock SET translation = '' WHERE pageId IN (SELECT id FROM page WHERE comicId = :id)") suspend fun clearTranslations(id: Long)
+    @Query("UPDATE comic SET targetLang = :target, status = :status, progress = :progress WHERE id = :id")
+    suspend fun setTranslation(id: Long, target: String, status: String, progress: Int)
+
     @Insert suspend fun insert(comic: Comic): Long
     @Insert suspend fun insertPages(pages: List<Page>)
     @Update suspend fun update(comic: Comic)
@@ -82,7 +95,7 @@ interface ComicDao {
     }
 }
 
-@Database(entities = [Comic::class, Page::class, TextBlock::class], version = 3, exportSchema = false)
+@Database(entities = [Comic::class, Page::class, TextBlock::class], version = 4, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ComicDao
 }

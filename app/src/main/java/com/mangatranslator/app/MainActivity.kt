@@ -62,10 +62,11 @@ private fun App() {
                 when {
                     open != null -> DetailScreen(vm, open) { comicId = null }
                     selected < 2 -> ComicsScreen(vm, selected == 1) { comicId = it }
+                    selected == 3 -> SettingsScreen(vm.settings, coreOk)
                     else -> Column(Modifier.fillMaxSize().padding(24.dp),
                         Arrangement.Center, Alignment.CenterHorizontally) {
                         Text(tabs[selected].first, style = MaterialTheme.typography.headlineMedium)
-                        Text(if (selected == 3) "Rust core: ${if (coreOk) "aktif" else "gagal dimuat"}" else tabs[selected].third)
+                        Text(if (vm.busy) vm.message else tabs[selected].third)
                     }
                 }
             }
