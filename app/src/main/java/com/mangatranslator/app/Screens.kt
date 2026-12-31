@@ -88,7 +88,7 @@ fun DetailScreen(vm: LibraryViewModel, id: Long, read: () -> Unit, close: () -> 
         }
         Button(read, Modifier.fillMaxWidth()) { Text("Baca") }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ vm.scan(comic, translate = true) }, enabled = !vm.busy) { Text("Terjemahkan") }
+            Button({ vm.translateAll(comic) }, enabled = !vm.busy) { Text("Terjemahkan") }
             TextButton({ vm.clearTranslations(comic) }, enabled = !vm.busy) { Text("Hapus terjemahan") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

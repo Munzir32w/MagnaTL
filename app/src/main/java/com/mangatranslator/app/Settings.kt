@@ -25,6 +25,13 @@ class Settings(context: Context) {
     var provider: String
         get() = prefs.getString("provider", "gemini")!!
         set(value) = prefs.edit().putString("provider", value).apply()
+    // Gemini keeps the original names so an already saved key stays.
+    private val suffix get() = if (provider == "gemini") "" else "_$provider"
+    private val defaultModel get() = when (provider) {
+        "groq" -> "openai/gpt-oss-120b"
+        "openrouter" -> "openrouter/free"
+        else -> "gemini-3.5-flash-lite"
+    }
     var target: String
         get() = prefs.getString("target", "id")!!
         set(value) = prefs.edit().putString("target", value).apply()
@@ -42,13 +49,13 @@ class Settings(context: Context) {
         get() = prefs.getInt("textDivisor", 34)
         set(value) = prefs.edit().putInt("textDivisor", value).apply()
     var model: String
-        get() = prefs.getString("model", "gemini-3.5-flash-lite")!!
-        set(value) = prefs.edit().putString("model", value).apply()
+        get() = prefs.getString("model$suffix", defaultModel)!!
+        set(value) = prefs.edit().putString("model$suffix", value).apply()
 
     /** Encrypted with an AES key that never leaves the Android Keystore. */
     var apiKey: String
         get() = runCatching {
-            val data = Base64.decode(prefs.getString("apiKey", null)!!, Base64.NO_WRAP)
+            val data = Base64.decode(prefs.getString("apiKey$suffix", null)!!, Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, data, 0, 12))
             String(cipher.doFinal(data, 12, data.size - 12))
@@ -57,7 +64,7 @@ class Settings(context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, secret())
             val data = cipher.iv + cipher.doFinal(value.toByteArray())
-            prefs.edit().putString("apiKey", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
+            prefs.edit().putString("apiKey$suffix", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
         }
 
     private fun secret(): SecretKey {
@@ -87,9 +94,15 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
     val fonts = listOf("casual", "sans-serif-condensed", "sans-serif")
     val names = listOf("Komik", "Ramping", "Biasa")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(8.dp)) {
-        TextButton({ provider = if (provider == "gemini") "gtx" else "gemini"; settings.provider = provider }) {
-            Text("Provider: ${if (provider == "gemini") "Gemini" else "Google GTX"}")
-        }
+        val providers = mapOf("gemini" to "Gemini", "groq" to "Groq", "openrouter" to "OpenRouter", "gtx" to "Google GTX")
+        TextButton({
+            val ids = providers.keys.toList()
+            provider = ids[(ids.indexOf(provider) + 1) % ids.size]
+            settings.provider = provider
+            key = settings.apiKey
+            model = settings.model
+            saved = ""
+        }) { Text("Provider: ${providers[provider]}") }
         TextButton({ target = if (target == "id") "en" else "id"; settings.target = target }) { Text("Bahasa tujuan: $target") }
         TextButton({ font = fonts[(fonts.indexOf(font) + 1) % fonts.size]; settings.font = font; discardRendered() }) {
             Text("Font: ${names[maxOf(0, fonts.indexOf(font))]}")
@@ -102,8 +115,8 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
             settings.textDivisor = divisor
             discardRendered()
         }) { Text("Teks minimum: ${when (divisor) { 45 -> "Kecil"; 34 -> "Sedang"; else -> "Besar" }}") }
-        if (provider == "gemini") {
-            OutlinedTextField(key, { key = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("Gemini API key") },
+        if (provider != "gtx") {
+            OutlinedTextField(key, { key = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("API key ${providers[provider]}") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation())
             OutlinedTextField(model, { model = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("Model ID") }, singleLine = true)
             Button({ settings.apiKey = key.trim(); settings.model = model.trim(); saved = "Tersimpan" }) { Text("Simpan") }

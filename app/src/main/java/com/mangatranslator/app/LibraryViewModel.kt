@@ -23,12 +23,13 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         private set
     private var job: Job? = null
 
-    fun cancel() { job?.cancel() }
+    fun cancel() { full = false; job?.cancel() }
 
     fun import(uri: Uri) {
         if (busy) return
         busy = true
         message = "Mengekstrak..."
+        importing = true
         job = viewModelScope.launch {
             val dir = File(app.filesDir, "comics/${UUID.randomUUID()}")
             var saved = false
@@ -51,6 +52,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             } finally {
                 if (!saved) withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
                 busy = false
+                importing = false
             }
         }
     }
@@ -64,8 +66,12 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
 
     val settings = Settings(app)
 
-    private fun translator(): Translator =
-        if (settings.provider == "gtx") GtxTranslator() else GeminiTranslator(settings.apiKey, settings.model)
+    private fun translator(): Translator = when (settings.provider) {
+        "gtx" -> GtxTranslator()
+        "groq" -> OpenAiTranslator("https://api.groq.com/openai/v1/chat/completions", settings.apiKey, settings.model)
+        "openrouter" -> OpenAiTranslator("https://openrouter.ai/api/v1/chat/completions", settings.apiKey, settings.model)
+        else -> GeminiTranslator(settings.apiKey, settings.model)
+    }
 
     fun clearTranslations(comic: Comic) {
         viewModelScope.launch {
@@ -76,85 +82,41 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var workerFor: Long? = null // comic of the translation worker; null for import and scan
+    private var full = false
+    private var reading = false
+    private var importing = false
+
+    @Volatile var readingPage = 0
+    var renderedVersion by mutableIntStateOf(0)
+        private set
+
     // shortcut: runs while the app process lives; move to WorkManager in Phase 7. Finished pages are kept.
-    fun scan(comic: Comic, translate: Boolean = false) {
-        if (busy) return
-        if (translate && settings.provider == "gemini" && settings.apiKey.isBlank()) {
-            message = "Isi Gemini API key di Settings"
-            return
-        }
+    private fun task(block: suspend CoroutineScope.() -> Unit) {
+        val previous = job
         busy = true
-        message = "Menyiapkan..."
-        val began = System.currentTimeMillis()
         job = viewModelScope.launch {
+            previous?.join()
             try {
-                withContext(Dispatchers.IO) {
-                    if (!model.exists()) downloadDetector(model, { message = "Mengunduh model $it%" }, { ensureActive() })
-                    val pages = dao.pageList(comic.id)
-                    val source = Scanner(model, comic.sourceLang, settings.fastJapanese, { message = it }).use { scanner ->
-                        pages.forEachIndexed { i, page ->
-                            ensureActive()
-                            message = "Memindai ${i + 1}/${pages.size}"
-                            if (!page.ocrDone) {
-                                scanPage(scanner, page) { ensureActive() }
-                            }
-                            dao.setScan(comic.id, scanner.lang, "Dipindai ${i + 1}/${pages.size}")
-                        }
-                        scanner.lang
-                    }
-                    if (!translate) {
-                        message = "Pindai selesai dalam ${(System.currentTimeMillis() - began) / 1000} detik"
-                        return@withContext
-                    }
-                    val target = settings.target
-                    if (comic.targetLang != target) dao.clearTranslations(comic.id)
-                    val translator = translator()
-                    var done = 0
-                    var failed = 0
-                    val todo = pages.map { page -> page to dao.blockList(page.id).filter { it.translation.isEmpty() } }
-                    // Several pages per request: far fewer round trips and more dialogue context.
-                    for (batch in batches(todo, 40) { it.second.size }) {
-                        ensureActive()
-                        message = "Menerjemahkan ${done + failed + 1}/${pages.size}"
-                        try {
-                            val blocks = batch.flatMap { it.second }
-                            if (blocks.isNotEmpty()) {
-                                val result = withRetry { translator.translate(blocks.map { it.text }, source, target) }
-                                dao.updateBlocks(blocks.zip(result) { block, text -> block.copy(translation = text) })
-                            }
-                            for ((page, _) in batch) {
-                                ensureActive()
-                                val all = dao.blockList(page.id)
-                                try {
-                                    renderPage(page, all, settings.font, settings.textDivisor)
-                                    renderedVersion++
-                                    done++
-                                } catch (e: Exception) {
-                                    failed++
-                                } catch (e: OutOfMemoryError) {
-                                    failed++
-                                }
-                                dao.setTranslation(comic.id, target, "Diterjemahkan $done/${pages.size}", done * 100 / pages.size)
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            // A bad key or model ID would fail every page, so stop.
-                            if (e is HttpError && e.code in listOf(400, 401, 403, 404)) throw e
-                            failed += batch.size
-                        }
-                    }
-                    message = if (failed == 0) "Terjemahan selesai dalam ${(System.currentTimeMillis() - began) / 1000} detik" else "$failed halaman gagal. Ketuk Terjemahkan untuk mengulang."
-                }
+                withContext(Dispatchers.IO, block)
             } catch (e: CancellationException) {
                 message = "Dibatalkan"
                 throw e
             } catch (e: Exception) {
                 message = "Gagal: ${e.message}"
             } finally {
-                busy = false
+                if (job === coroutineContext[Job]) {
+                    busy = false
+                    full = false
+                    workerFor = null
+                }
             }
         }
+    }
+
+    private fun CoroutineScope.openScanner(comic: Comic): Scanner {
+        if (!model.exists()) downloadDetector(model, { message = "Mengunduh model $it%" }, { ensureActive() })
+        return Scanner(model, comic.sourceLang, settings.fastJapanese) { message = it }
     }
 
     private suspend fun scanPage(scanner: Scanner, page: Page, checkCancel: () -> Unit) {
@@ -165,88 +127,140 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         })
     }
 
-    @Volatile var readingPage = 0
-    var renderedVersion by mutableIntStateOf(0)
-        private set
-    private var live = false
-
-    /** Translate while reading: the open page first, then the next three. */
-    fun startLive(comic: Comic) {
-        if (busy && !live) return // a full run is active and already refreshes the reader
-        if (settings.provider == "gemini" && settings.apiKey.isBlank()) {
-            message = "Isi Gemini API key di Settings"
-            return
-        }
-        val previous = job
-        live = true
-        busy = true
-        job = viewModelScope.launch {
-            previous?.join()
-            var scanner: Scanner? = null
-            try {
-                withContext(Dispatchers.IO) {
-                    val target = settings.target
-                    if (comic.targetLang != target) {
-                        dao.clearTranslations(comic.id)
-                        removeRendered(comic)
-                    }
-                    val translator = translator()
-                    val failed = mutableSetOf<Long>()
-                    while (true) {
-                        ensureActive()
-                        val pages = dao.pageList(comic.id)
-                        val page = pages.drop(readingPage).take(4).firstOrNull { it.id !in failed && !translatedFile(it).exists() }
-                        if (page == null) {
-                            message = if (failed.isEmpty()) "" else "${failed.size} halaman gagal"
-                            delay(500)
-                            continue
-                        }
-                        message = "Memproses halaman ${page.position + 1}"
-                        try {
-                            val active = scanner ?: run {
-                                if (!model.exists()) downloadDetector(model, { message = "Mengunduh model $it%" }, { ensureActive() })
-                                Scanner(model, comic.sourceLang, settings.fastJapanese, { message = it }).also { scanner = it }
-                            }
-                            if (!page.ocrDone) scanPage(active, page) { ensureActive() }
-                            val todo = dao.blockList(page.id).filter { it.translation.isEmpty() }
-                            if (todo.isNotEmpty()) {
-                                val result = withRetry { translator.translate(todo.map { it.text }, active.lang, target) }
-                                dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
-                            }
-                            renderPage(page, dao.blockList(page.id), settings.font, settings.textDivisor)
-                            val done = pages.count { translatedFile(it).exists() }
-                            dao.setScan(comic.id, active.lang, comic.status)
-                            dao.setTranslation(comic.id, target, "Diterjemahkan $done/${pages.size}", done * 100 / pages.size)
-                            renderedVersion++
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            if (e is HttpError && e.code in listOf(400, 401, 403, 404)) throw e
-                            failed += page.id
-                            message = "Gagal: ${e.message}"
-                        } catch (e: OutOfMemoryError) {
-                            failed += page.id
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                message = "Gagal: ${e.message}"
-            } finally {
-                scanner?.close()
-                if (job === coroutineContext[Job]) {
-                    busy = false
-                    live = false
+    fun scan(comic: Comic) {
+        if (busy) return
+        val began = System.currentTimeMillis()
+        task {
+            val pages = dao.pageList(comic.id)
+            openScanner(comic).use { scanner ->
+                pages.forEachIndexed { i, page ->
+                    ensureActive()
+                    message = "Memindai ${i + 1}/${pages.size}"
+                    if (!page.ocrDone) scanPage(scanner, page) { ensureActive() }
+                    dao.setScan(comic.id, scanner.lang, "Dipindai ${i + 1}/${pages.size}")
                 }
             }
+            message = "Pindai selesai dalam ${(System.currentTimeMillis() - began) / 1000} detik"
         }
     }
 
+    fun translateAll(comic: Comic) = ensureWorker(comic, all = true)
+
+    /** Translate while reading: the open page first, then the next three. */
+    fun startLive(comic: Comic) {
+        reading = true
+        ensureWorker(comic, all = false)
+    }
+
     fun stopLive() {
-        if (live) {
+        reading = false
+        if (!full && workerFor != null) {
             job?.cancel()
             message = ""
+        }
+    }
+
+    /** One worker serves both "Terjemahkan" and the reader, so neither has to wait for the other. */
+    private fun ensureWorker(comic: Comic, all: Boolean) {
+        if (workerFor == comic.id && job?.isActive == true) {
+            if (all) full = true
+            return
+        }
+        if (busy && (importing || full)) {
+            message = "Tunggu proses lain selesai"
+            return
+        }
+        if (settings.provider != "gtx" && settings.apiKey.isBlank()) {
+            message = "Isi API key di Settings"
+            return
+        }
+        job?.cancel()
+        full = all
+        workerFor = comic.id
+        task { work(comic.id) }
+    }
+
+    private suspend fun CoroutineScope.work(id: Long) {
+        var comic = comics.value.first { it.comic.id == id }.comic
+        val target = settings.target
+        if (comic.targetLang != target) {
+            dao.clearTranslations(id)
+            removeRendered(comic)
+        }
+        val translator = translator()
+        val failed = mutableSetOf<Long>()
+        val alone = mutableSetOf<Long>() // pages from a failed group, retried one at a time
+        var limited = 0
+        var lastError = ""
+        var scanner: Scanner? = null
+        val began = System.currentTimeMillis()
+        try {
+            while (full || reading) {
+                ensureActive()
+                val pages = dao.pageList(id)
+                val start = if (reading) readingPage else 0
+                val pending = (pages.drop(start) + pages.take(start))
+                    .filter { it.id !in failed && !translatedFile(it).exists() }
+                val window = if (reading) pages.drop(start).take(4).filter { it in pending } else emptyList()
+                var group = when {
+                    window.isNotEmpty() && window.first() == pages.getOrNull(start) -> window.take(1)
+                    window.isNotEmpty() -> window
+                    full -> pending.take(5)
+                    else -> emptyList()
+                }
+                if (group.isEmpty()) {
+                    val summary = if (failed.isEmpty()) "" else "${failed.size} halaman gagal: $lastError"
+                    message = if (full && failed.isEmpty()) {
+                        "Terjemahan selesai dalam ${(System.currentTimeMillis() - began) / 1000} detik"
+                    } else summary
+                    full = false
+                    delay(500)
+                    continue
+                }
+                group = if (group.first().id in alone) group.take(1) else group.filter { it.id !in alone }
+                try {
+                    for (page in group) {
+                        ensureActive()
+                        if (page.ocrDone) continue
+                        message = "Memindai halaman ${pages.indexOf(page) + 1}"
+                        val active = scanner ?: openScanner(comic).also { scanner = it }
+                        scanPage(active, page) { ensureActive() }
+                        dao.setScan(id, active.lang, comic.status)
+                        comic = comic.copy(sourceLang = active.lang)
+                    }
+                    val todo = group.flatMap { dao.blockList(it.id) }.filter { it.translation.isEmpty() }
+                    if (todo.isNotEmpty()) {
+                        message = "Menerjemahkan ${group.size} halaman"
+                        val result = withRetry { translator.translate(todo.map { it.text }, comic.sourceLang, target) }
+                        dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
+                    }
+                    for (page in group) {
+                        renderPage(page, dao.blockList(page.id), settings.font, settings.textDivisor)
+                        renderedVersion++
+                    }
+                    limited = 0
+                    val done = pages.count { translatedFile(it).exists() }
+                    dao.setTranslation(id, target, "Diterjemahkan $done/${pages.size}", done * 100 / pages.size)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val code = (e as? HttpError)?.code
+                    // A bad key, model ID or empty balance would fail every page, so stop.
+                    if (code == 400 || code == 401 || code == 402 || code == 403 || code == 404) throw e
+                    lastError = e.message ?: e.javaClass.simpleName
+                    if (code == 429) {
+                        if (++limited > 6) throw e
+                        message = "Kuota API penuh, menunggu 30 detik..."
+                        delay(30_000)
+                    } else if (group.size > 1) alone += group.map { it.id }
+                    else failed += group.first().id
+                } catch (e: OutOfMemoryError) {
+                    lastError = "Memori tidak cukup"
+                    if (group.size > 1) alone += group.map { it.id } else failed += group.first().id
+                }
+            }
+        } finally {
+            scanner?.close()
         }
     }
 
