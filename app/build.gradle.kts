@@ -13,8 +13,8 @@ android {
         applicationId = "com.mangatranslator.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.8.0"
+        versionCode = 10
+        versionName = "0.8.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     val keystore = System.getenv("ANDROID_KEYSTORE_PATH")

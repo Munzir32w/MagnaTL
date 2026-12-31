@@ -9,7 +9,7 @@ import java.io.File
 fun translatedFile(page: Page) = File(page.path + ".translated.jpg")
 
 /** Removes the original text and writes the translation into a new image next to the page. */
-fun renderPage(page: Page, blocks: List<TextBlock>, font: String) {
+fun renderPage(page: Page, blocks: List<TextBlock>, font: String, minDivisor: Int) {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(page.path, bounds)
     var sample = 1
@@ -43,7 +43,7 @@ fun renderPage(page: Page, blocks: List<TextBlock>, font: String) {
         val area = if (bubble.width().toLong() * bubble.height() > box.width().toLong() * box.height()) bubble else box
         Triple(block.translation, area, dark)
     }
-    for ((text, area, dark) in jobs) drawText(canvas, text, area, font, dark, bitmap.width / 18f)
+    for ((text, area, dark) in jobs) drawText(canvas, text, area, font, dark, bitmap.width.toFloat() / minDivisor, bitmap.width / 18f)
 
     val target = translatedFile(page)
     val part = File(target.path + ".part")
@@ -52,25 +52,34 @@ fun renderPage(page: Page, blocks: List<TextBlock>, font: String) {
     check(part.renameTo(target)) { "Gagal menyimpan halaman" }
 }
 
-private fun drawText(canvas: Canvas, text: String, area: Rect, font: String, dark: Boolean, maxSize: Float) {
+private fun drawText(
+    canvas: Canvas, text: String, original: Rect, font: String, dark: Boolean, minSize: Float, maxSize: Float,
+) {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(font, Typeface.BOLD) }
-    val width = maxOf(1, area.width())
+    val area = Rect(original)
     val words = text.split(Regex("\\s+"))
     fun layout(size: Float): StaticLayout {
         paint.textSize = size
-        return StaticLayout.Builder.obtain(text, 0, text.length, paint, width).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+        return StaticLayout.Builder.obtain(text, 0, text.length, paint, maxOf(1, area.width()))
+            .setAlignment(Layout.Alignment.ALIGN_CENTER).build()
     }
-    // Largest size where the text fits and no word is split.
-    var low = 6f
-    var high = maxOf(low, minOf(maxSize, area.height().toFloat()))
+    fun fits(size: Float) = layout(size).height <= area.height() && words.all { paint.measureText(it) <= area.width() }
+    // Narrow boxes (vertical source text) cannot hold words at a readable size: widen around the centre.
+    while (!fits(minSize) && area.width() < canvas.width / 2) {
+        area.inset(-maxOf(1, area.width() / 10), 0)
+    }
+    area.offset(maxOf(0, -area.left) - maxOf(0, area.right - canvas.width), 0)
+    // Largest size where the text fits, never below the minimum.
+    var low = minSize
+    var high = maxOf(minSize, minOf(maxSize, area.height().toFloat()))
     repeat(8) {
         val mid = (low + high) / 2
-        val fits = layout(mid).height <= area.height() && words.all { paint.measureText(it) <= width }
-        if (fits) low = mid else high = mid
+        if (fits(mid)) low = mid else high = mid
     }
     val result = layout(low)
     canvas.save()
-    canvas.translate(area.left.toFloat(), area.top + maxOf(0, area.height() - result.height) / 2f)
+    val top = (area.exactCenterY() - result.height / 2f).coerceIn(0f, maxOf(0f, (canvas.height - result.height).toFloat()))
+    canvas.translate(area.left.toFloat(), top)
     paint.style = Paint.Style.STROKE
     paint.strokeWidth = low / 6
     paint.color = if (dark) Color.BLACK else Color.WHITE

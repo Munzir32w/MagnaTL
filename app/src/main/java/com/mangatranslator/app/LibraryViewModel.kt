@@ -126,7 +126,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                                 ensureActive()
                                 val all = dao.blockList(page.id)
                                 try {
-                                    renderPage(page, all, settings.font)
+                                    renderPage(page, all, settings.font, settings.textDivisor)
                                     renderedVersion++
                                     done++
                                 } catch (e: Exception) {
@@ -213,7 +213,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                                 val result = withRetry { translator.translate(todo.map { it.text }, active.lang, target) }
                                 dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
                             }
-                            renderPage(page, dao.blockList(page.id), settings.font)
+                            renderPage(page, dao.blockList(page.id), settings.font, settings.textDivisor)
                             val done = pages.count { translatedFile(it).exists() }
                             dao.setScan(comic.id, active.lang, comic.status)
                             dao.setTranslation(comic.id, target, "Diterjemahkan $done/${pages.size}", done * 100 / pages.size)

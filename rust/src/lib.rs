@@ -61,7 +61,7 @@ pub fn find_bubble(gray: &[u8], w: usize, h: usize, b: &[i32; 4]) -> Option<[i32
         seen[i] = true;
         filled = true;
         (x1, y1, x2, y2) = (x1.min(x), y1.min(y), x2.max(x + 1), y2.max(y + 1));
-        if x2 - x1 > bw * 4 || y2 - y1 > bh * 4 {
+        if x2 - x1 > (bw * 4).max(bh * 2) || y2 - y1 > (bh * 4).max(bw * 2) {
             return None; // open background, not a bubble
         }
         if x > 0 { stack.push((x - 1, y)); }
@@ -103,7 +103,7 @@ pub fn clean_region(px: &mut [i32], w: usize, h: usize) -> bool {
     let mut mask = vec![false; px.len()];
     for y in 1..h - 1 {
         for x in 1..w - 1 {
-            if (lum(px[y * w + x]) - background).abs() > 32 {
+            if (lum(px[y * w + x]) - background).abs() > 12 {
                 // grow by 2 px to catch anti-aliased edges; the outer ring stays untouched
                 for yy in y.saturating_sub(2).max(1)..=(y + 2).min(h - 2) {
                     for xx in x.saturating_sub(2).max(1)..=(x + 2).min(w - 2) {

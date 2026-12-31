@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.security.KeyStore
@@ -36,6 +37,10 @@ class Settings(context: Context) {
     var autoTranslate: Boolean
         get() = prefs.getBoolean("auto", true)
         set(value) = prefs.edit().putBoolean("auto", value).apply()
+    /** Minimum text size is page width divided by this. */
+    var textDivisor: Int
+        get() = prefs.getInt("textDivisor", 34)
+        set(value) = prefs.edit().putInt("textDivisor", value).apply()
     var model: String
         get() = prefs.getString("model", "gemini-3.5-flash-lite")!!
         set(value) = prefs.edit().putString("model", value).apply()
@@ -73,6 +78,10 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
     var model by remember { mutableStateOf(settings.model) }
     var key by remember { mutableStateOf(settings.apiKey) }
     var saved by remember { mutableStateOf("") }
+    var divisor by remember { mutableIntStateOf(settings.textDivisor) }
+    val files = LocalContext.current.filesDir
+    // Rendered pages are rebuilt from the cached translation, without new API requests.
+    fun discardRendered() = files.walk().filter { it.name.endsWith(".translated.jpg") }.forEach { it.delete() }
     var fast by remember { mutableStateOf(settings.fastJapanese) }
     var font by remember { mutableStateOf(settings.font) }
     val fonts = listOf("casual", "sans-serif-condensed", "sans-serif")
@@ -82,12 +91,17 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
             Text("Provider: ${if (provider == "gemini") "Gemini" else "Google GTX"}")
         }
         TextButton({ target = if (target == "id") "en" else "id"; settings.target = target }) { Text("Bahasa tujuan: $target") }
-        TextButton({ font = fonts[(fonts.indexOf(font) + 1) % fonts.size]; settings.font = font }) {
+        TextButton({ font = fonts[(fonts.indexOf(font) + 1) % fonts.size]; settings.font = font; discardRendered() }) {
             Text("Font: ${names[maxOf(0, fonts.indexOf(font))]}")
         }
         TextButton({ fast = !fast; settings.fastJapanese = fast }) {
             Text("OCR Jepang: ${if (fast) "Cepat (33 MB)" else "manga-ocr (112 MB)"}")
         }
+        TextButton({
+            divisor = when (divisor) { 45 -> 34; 34 -> 26; else -> 45 }
+            settings.textDivisor = divisor
+            discardRendered()
+        }) { Text("Teks minimum: ${when (divisor) { 45 -> "Kecil"; 34 -> "Sedang"; else -> "Besar" }}") }
         if (provider == "gemini") {
             OutlinedTextField(key, { key = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("Gemini API key") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation())
