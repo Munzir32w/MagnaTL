@@ -30,6 +30,9 @@ class Settings(context: Context) {
     var font: String
         get() = prefs.getString("font", "casual")!!
         set(value) = prefs.edit().putString("font", value).apply()
+    var fastJapanese: Boolean
+        get() = prefs.getBoolean("fastJa", true)
+        set(value) = prefs.edit().putBoolean("fastJa", value).apply()
     var model: String
         get() = prefs.getString("model", "gemini-3.5-flash-lite")!!
         set(value) = prefs.edit().putString("model", value).apply()
@@ -67,6 +70,7 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
     var model by remember { mutableStateOf(settings.model) }
     var key by remember { mutableStateOf(settings.apiKey) }
     var saved by remember { mutableStateOf("") }
+    var fast by remember { mutableStateOf(settings.fastJapanese) }
     var font by remember { mutableStateOf(settings.font) }
     val fonts = listOf("casual", "sans-serif-condensed", "sans-serif")
     val names = listOf("Komik", "Ramping", "Biasa")
@@ -77,6 +81,9 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
         TextButton({ target = if (target == "id") "en" else "id"; settings.target = target }) { Text("Bahasa tujuan: $target") }
         TextButton({ font = fonts[(fonts.indexOf(font) + 1) % fonts.size]; settings.font = font }) {
             Text("Font: ${names[maxOf(0, fonts.indexOf(font))]}")
+        }
+        TextButton({ fast = !fast; settings.fastJapanese = fast }) {
+            Text("OCR Jepang: ${if (fast) "Cepat (33 MB)" else "manga-ocr (112 MB)"}")
         }
         if (provider == "gemini") {
             OutlinedTextField(key, { key = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("Gemini API key") },

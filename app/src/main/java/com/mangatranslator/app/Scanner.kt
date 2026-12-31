@@ -22,8 +22,6 @@ import java.security.MessageDigest
 private const val DETECTOR_URL =
     "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/comictextdetector.pt.onnx"
 private const val DETECTOR_SHA = "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f"
-private const val MANGA_OCR = "https://huggingface.co/yifever/manga-ocr/resolve/b541bb94703ffc760c8590dece985fd1c0aeb750/onnx/"
-private const val VOCAB_URL = "https://huggingface.co/kha-white/manga-ocr-base/resolve/main/vocab.txt"
 private const val SIDE = 1024
 
 // Four threads: on big.LITTLE phones, waiting for the small cores usually slows inference down.
@@ -71,7 +69,8 @@ private fun download(url: String, target: File, sha: String?, progress: (Long) -
     }
 }
 
-class Scanner(private val model: File, var lang: String, private val status: (String) -> Unit) : Closeable {
+class Scanner(private val model: File, var lang: String, private val tiny: Boolean,
+    private val status: (String) -> Unit) : Closeable {
     private val env = OrtEnvironment.getEnvironment()
     private val session = env.createSession(model.path, sessionOptions())
     private val recognizers = mutableMapOf<String, TextRecognizer>()
@@ -79,16 +78,12 @@ class Scanner(private val model: File, var lang: String, private val status: (St
     private var mangaOcr: MangaOcr? = null
 
     private fun japanese(checkCancel: () -> Unit): MangaOcr = mangaOcr ?: run {
-        val dir = File(model.parentFile, "manga-ocr")
-        for ((name, url) in listOf(
-            "encoder.onnx" to MANGA_OCR + "encoder_model_quantized.onnx",
-            "decoder.onnx" to MANGA_OCR + "decoder_model_quantized.onnx",
-            "vocab.txt" to VOCAB_URL,
-        )) {
+        val dir = File(model.parentFile, if (tiny) "manga-ocr-tiny" else "manga-ocr")
+        for ((name, url) in mangaOcrFiles(tiny)) {
             val file = File(dir, name)
             if (!file.exists()) download(url, file, null, { status("Mengunduh $name $it%") }, checkCancel)
         }
-        MangaOcr(env, dir).also { mangaOcr = it }
+        MangaOcr(env, dir, tiny).also { mangaOcr = it }
     }
 
     fun scan(path: String, checkCancel: () -> Unit): List<Found> {
@@ -117,7 +112,11 @@ class Scanner(private val model: File, var lang: String, private val status: (St
                 for (box in boxes) {
                     checkCancel()
                     val text = if (lang == "ja") {
-                        japanese(checkCancel).read(Bitmap.createBitmap(tile, box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1), checkCancel)
+                        // A small margin around the text helps the model.
+                        val left = maxOf(0, box.x1 - 8)
+                        val up = maxOf(0, box.y1 - 8)
+                        val crop = Bitmap.createBitmap(tile, left, up, minOf(tile.width, box.x2 + 8) - left, minOf(tile.height, box.y2 + 8) - up)
+                        japanese(checkCancel).read(crop, checkCancel)
                     } else read(tile, box, lang).trim()
                     if (text.isNotEmpty()) {
                         val bubble = NativeCore.findBubble(gray, tile.width, tile.height, intArrayOf(box.x1, box.y1, box.x2, box.y2))

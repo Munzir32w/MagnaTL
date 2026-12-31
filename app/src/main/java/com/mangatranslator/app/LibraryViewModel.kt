@@ -91,7 +91,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) {
                     if (!model.exists()) downloadDetector(model, { message = "Mengunduh model $it%" }, { ensureActive() })
                     val pages = dao.pageList(comic.id)
-                    val source = Scanner(model, comic.sourceLang, { message = it }).use { scanner ->
+                    val source = Scanner(model, comic.sourceLang, settings.fastJapanese, { message = it }).use { scanner ->
                         pages.forEachIndexed { i, page ->
                             ensureActive()
                             message = "Memindai ${i + 1}/${pages.size}"
