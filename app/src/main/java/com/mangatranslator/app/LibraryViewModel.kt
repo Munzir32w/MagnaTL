@@ -85,6 +85,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         busy = true
         message = "Menyiapkan..."
+        val began = System.currentTimeMillis()
         job = viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -106,36 +107,47 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                         scanner.lang
                     }
                     if (!translate) {
-                        message = "Pindai selesai"
+                        message = "Pindai selesai dalam ${(System.currentTimeMillis() - began) / 1000} detik"
                         return@withContext
                     }
                     val target = settings.target
                     if (comic.targetLang != target) dao.clearTranslations(comic.id)
                     val translator = translator()
+                    var done = 0
                     var failed = 0
-                    pages.forEachIndexed { i, page ->
+                    val todo = pages.map { page -> page to dao.blockList(page.id).filter { it.translation.isEmpty() } }
+                    // Several pages per request: far fewer round trips and more dialogue context.
+                    for (batch in batches(todo, 40) { it.second.size }) {
                         ensureActive()
-                        message = "Menerjemahkan ${i + 1}/${pages.size}"
-                        val todo = dao.blockList(page.id).filter { it.translation.isEmpty() }
+                        message = "Menerjemahkan ${done + failed + 1}/${pages.size}"
                         try {
-                            if (todo.isNotEmpty()) {
-                                val result = withRetry { translator.translate(todo.map { it.text }, source, target) }
-                                dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
+                            val blocks = batch.flatMap { it.second }
+                            if (blocks.isNotEmpty()) {
+                                val result = withRetry { translator.translate(blocks.map { it.text }, source, target) }
+                                dao.updateBlocks(blocks.zip(result) { block, text -> block.copy(translation = text) })
                             }
-                            renderPage(page, dao.blockList(page.id), settings.font)
+                            for ((page, _) in batch) {
+                                ensureActive()
+                                val all = dao.blockList(page.id)
+                                try {
+                                    renderPage(page, all, settings.font)
+                                    done++
+                                } catch (e: Exception) {
+                                    failed++
+                                } catch (e: OutOfMemoryError) {
+                                    failed++
+                                }
+                                dao.setTranslation(comic.id, target, "Diterjemahkan $done/${pages.size}", done * 100 / pages.size)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             // A bad key or model ID would fail every page, so stop.
                             if (e is HttpError && e.code in listOf(400, 401, 403, 404)) throw e
-                            failed++
-                        } catch (e: OutOfMemoryError) {
-                            failed++
+                            failed += batch.size
                         }
-                        val done = i + 1 - failed
-                        dao.setTranslation(comic.id, target, "Diterjemahkan $done/${pages.size}", done * 100 / pages.size)
                     }
-                    message = if (failed == 0) "Terjemahan selesai" else "$failed halaman gagal. Ketuk Terjemahkan untuk mengulang."
+                    message = if (failed == 0) "Terjemahan selesai dalam ${(System.currentTimeMillis() - began) / 1000} detik" else "$failed halaman gagal. Ketuk Terjemahkan untuk mengulang."
                 }
             } catch (e: CancellationException) {
                 message = "Dibatalkan"

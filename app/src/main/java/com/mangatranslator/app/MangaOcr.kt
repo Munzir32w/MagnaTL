@@ -2,7 +2,6 @@ package com.mangatranslator.app
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import android.graphics.Color
 import java.io.Closeable
@@ -12,8 +11,8 @@ import java.nio.LongBuffer
 
 /** manga-ocr (vertical and horizontal Japanese), greedy decoding. */
 class MangaOcr(private val env: OrtEnvironment, dir: File) : Closeable {
-    private val encoder = env.createSession(File(dir, "encoder.onnx").path, OrtSession.SessionOptions())
-    private val decoder = env.createSession(File(dir, "decoder.onnx").path, OrtSession.SessionOptions())
+    private val encoder = env.createSession(File(dir, "encoder.onnx").path, sessionOptions())
+    private val decoder = env.createSession(File(dir, "decoder.onnx").path, sessionOptions())
     private val vocab = File(dir, "vocab.txt").readLines()
 
     fun read(crop: Bitmap, checkCancel: () -> Unit): String {

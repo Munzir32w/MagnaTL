@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.stream.Collectors
 
 /** Add a provider by implementing this and choosing it in LibraryViewModel.translator(). */
 interface Translator {
@@ -58,7 +59,7 @@ class GeminiTranslator(private val key: String, private val model: String) : Tra
 
 /** Unofficial endpoint: it can be rate limited or change without notice. */
 class GtxTranslator : Translator {
-    override fun translate(texts: List<String>, source: String, target: String): List<String> = texts.map { text ->
+    override fun translate(texts: List<String>, source: String, target: String): List<String> = texts.parallelStream().map { text ->
         val from = if (source == "zh") "zh-CN" else source
         val response = post(
             "https://translate.googleapis.com/translate_a/single?client=gtx&sl=$from&tl=$target&dt=t",
@@ -66,5 +67,5 @@ class GtxTranslator : Translator {
         )
         val parts = JSONArray(response).getJSONArray(0)
         (0 until parts.length()).joinToString("") { parts.getJSONArray(it).getString(0) }
-    }
+    }.collect(Collectors.toList())
 }

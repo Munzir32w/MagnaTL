@@ -38,3 +38,18 @@ fun detectLanguage(text: String): String {
 fun <T> readingOrder(items: List<T>, rightToLeft: Boolean, band: Int, box: (T) -> TextBox): List<T> =
     items.sortedWith(compareBy<T> { box(it).y1 / maxOf(1, band) }
         .thenBy { if (rightToLeft) -box(it).x2 else box(it).x1 })
+
+/** Groups consecutive items so one request carries at most [max] lines; a bigger item goes alone. */
+fun <T> batches(items: List<T>, max: Int, size: (T) -> Int): List<List<T>> {
+    val result = mutableListOf<MutableList<T>>()
+    var total = 0
+    for (item in items) {
+        if (result.isEmpty() || total + size(item) > max) {
+            result += mutableListOf<T>()
+            total = 0
+        }
+        result.last() += item
+        total += size(item)
+    }
+    return result
+}

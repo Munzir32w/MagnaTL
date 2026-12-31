@@ -66,7 +66,7 @@ fun ComicsScreen(vm: LibraryViewModel, library: Boolean, open: (Long) -> Unit) {
 }
 
 @Composable
-fun DetailScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
+fun DetailScreen(vm: LibraryViewModel, id: Long, read: () -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
     val all by vm.comics.collectAsState()
     val comic = all.firstOrNull { it.comic.id == id }?.comic ?: return
@@ -86,6 +86,7 @@ fun DetailScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
             TextButton({ newTitle = comic.title }) { Text("Ubah judul") }
             TextButton({ confirmDelete = true }) { Text("Hapus") }
         }
+        Button(read, Modifier.fillMaxWidth()) { Text("Baca") }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ vm.scan(comic, translate = true) }, enabled = !vm.busy) { Text("Terjemahkan") }
             TextButton({ vm.clearTranslations(comic) }, enabled = !vm.busy) { Text("Hapus terjemahan") }

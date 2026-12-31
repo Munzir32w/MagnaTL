@@ -26,6 +26,11 @@ private const val MANGA_OCR = "https://huggingface.co/yifever/manga-ocr/resolve/
 private const val VOCAB_URL = "https://huggingface.co/kha-white/manga-ocr-base/resolve/main/vocab.txt"
 private const val SIDE = 1024
 
+// Four threads: on big.LITTLE phones, waiting for the small cores usually slows inference down.
+fun sessionOptions() = OrtSession.SessionOptions().apply {
+    setIntraOpNumThreads(minOf(4, Runtime.getRuntime().availableProcessors()))
+}
+
 data class Found(val box: TextBox, val text: String, val bubble: TextBox?)
 
 fun downloadDetector(target: File, progress: (Long) -> Unit, checkCancel: () -> Unit) =
@@ -68,7 +73,7 @@ private fun download(url: String, target: File, sha: String?, progress: (Long) -
 
 class Scanner(private val model: File, var lang: String, private val status: (String) -> Unit) : Closeable {
     private val env = OrtEnvironment.getEnvironment()
-    private val session = env.createSession(model.path, OrtSession.SessionOptions())
+    private val session = env.createSession(model.path, sessionOptions())
     private val recognizers = mutableMapOf<String, TextRecognizer>()
 
     private var mangaOcr: MangaOcr? = null

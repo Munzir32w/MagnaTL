@@ -49,8 +49,10 @@ private fun App() {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val vm: LibraryViewModel = viewModel()
     var comicId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var reading by rememberSaveable { mutableStateOf<Long?>(null) }
     MaterialTheme(colorScheme = colors) {
-        Scaffold(bottomBar = {
+        val read = reading
+        if (read != null) ReaderScreen(vm, read) { reading = null } else Scaffold(bottomBar = {
             NavigationBar {
                 tabs.forEachIndexed { i, (title, icon, _) ->
                     NavigationBarItem(selected == i, { selected = i; comicId = null }, { Icon(icon, null) }, label = { Text(title) })
@@ -60,7 +62,7 @@ private fun App() {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 val open = comicId
                 when {
-                    open != null -> DetailScreen(vm, open) { comicId = null }
+                    open != null -> DetailScreen(vm, open, { reading = open }) { comicId = null }
                     selected < 2 -> ComicsScreen(vm, selected == 1) { comicId = it }
                     selected == 3 -> SettingsScreen(vm.settings, coreOk)
                     else -> Column(Modifier.fillMaxSize().padding(24.dp),
