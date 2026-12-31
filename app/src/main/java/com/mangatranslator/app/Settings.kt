@@ -46,8 +46,8 @@ class Settings(context: Context) {
         set(value) = prefs.edit().putBoolean("auto", value).apply()
     /** Minimum text size is page width divided by this. */
     var textDivisor: Int
-        get() = prefs.getInt("textDivisor", 34)
-        set(value) = prefs.edit().putInt("textDivisor", value).apply()
+        get() = prefs.getInt("minDivisor", 60)
+        set(value) = prefs.edit().putInt("minDivisor", value).apply()
     var model: String
         get() = prefs.getString("model$suffix", defaultModel)!!
         set(value) = prefs.edit().putString("model$suffix", value).apply()
@@ -88,7 +88,7 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
     var divisor by remember { mutableIntStateOf(settings.textDivisor) }
     val files = LocalContext.current.filesDir
     // Rendered pages are rebuilt from the cached translation, without new API requests.
-    fun discardRendered() = files.walk().filter { it.name.endsWith(".translated.jpg") }.forEach { it.delete() }
+    fun discardRendered() = files.walk().filter { it.name.endsWith(".v2.jpg") }.forEach { it.delete() }
     var fast by remember { mutableStateOf(settings.fastJapanese) }
     var font by remember { mutableStateOf(settings.font) }
     val fonts = listOf("casual", "sans-serif-condensed", "sans-serif")
@@ -111,10 +111,10 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
             Text("OCR Jepang: ${if (fast) "Cepat (33 MB)" else "manga-ocr (112 MB)"}")
         }
         TextButton({
-            divisor = when (divisor) { 45 -> 34; 34 -> 26; else -> 45 }
+            divisor = when (divisor) { 75 -> 60; 60 -> 45; else -> 75 }
             settings.textDivisor = divisor
             discardRendered()
-        }) { Text("Teks minimum: ${when (divisor) { 45 -> "Kecil"; 34 -> "Sedang"; else -> "Besar" }}") }
+        }) { Text("Teks minimum: ${when (divisor) { 75 -> "Kecil"; 60 -> "Sedang"; else -> "Besar" }}") }
         if (provider != "gtx") {
             OutlinedTextField(key, { key = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("API key ${providers[provider]}") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation())

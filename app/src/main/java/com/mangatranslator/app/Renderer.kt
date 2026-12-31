@@ -6,7 +6,9 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import java.io.File
 
-fun translatedFile(page: Page) = File(page.path + ".translated.jpg")
+fun translatedFile(page: Page) = File(page.path + ".v2.jpg")
+
+private class Job(val text: String, val area: Rect, val dark: Boolean, val size: Float)
 
 /** Removes the original text and writes the translation into a new image next to the page. */
 fun renderPage(page: Page, blocks: List<TextBlock>, font: String, minDivisor: Int) {
@@ -30,6 +32,9 @@ fun renderPage(page: Page, blocks: List<TextBlock>, font: String, minDivisor: In
         if (!region.intersect(0, 0, bitmap.width, bitmap.height) || region.width() < 3 || region.height() < 3) return@mapNotNull null
         val pixels = IntArray(region.width() * region.height())
         bitmap.getPixels(pixels, 0, region.width(), region.left, region.top, region.width(), region.height())
+        // Measure the lettering before it is erased. Latin capitals are about 0.72 of the font size.
+        val factor = if (block.text.any { it.code >= 0x3000 }) 1f else 1.38f
+        val glyph = glyphSize(pixels, region.width(), region.height())
         var dark = false
         if (NativeCore.cleanRegion(pixels, region.width(), region.height())) {
             bitmap.setPixels(pixels, 0, region.width(), region.left, region.top, region.width(), region.height())
@@ -38,12 +43,18 @@ fun renderPage(page: Page, blocks: List<TextBlock>, font: String, minDivisor: In
             // Background too busy to reconstruct: cover it with a plain panel.
             canvas.drawRoundRect(RectF(region), 8f, 8f, Paint().apply { color = Color.WHITE })
         }
-        val bubble = scaled(block.bx1, block.by1, block.bx2, block.by2)
-        bubble.inset(bubble.width() * 3 / 20, bubble.height() * 3 / 20)
-        val area = if (bubble.width().toLong() * bubble.height() > box.width().toLong() * box.height()) bubble else box
-        Triple(block.translation, area, dark)
+        val shared = blocks.count { it.bx1 == block.bx1 && it.by1 == block.by1 && it.bx2 == block.bx2 && it.by2 == block.by2 } > 1
+        val bubble = if (shared) Rect() else scaled(block.bx1, block.by1, block.bx2, block.by2)
+        // Centred where the original text was; the bubble only gives extra room for longer sentences.
+        val halfWidth = maxOf(box.width() * 6 / 5, bubble.width() * 3 / 4) / 2
+        val halfHeight = maxOf(box.height() * 6 / 5, bubble.height() * 3 / 4) / 2
+        val area = Rect(box.centerX() - halfWidth, box.centerY() - halfHeight, box.centerX() + halfWidth, box.centerY() + halfHeight)
+        val minimum = bitmap.width.toFloat() / minDivisor
+        val original = if (glyph > 0) glyph * factor else bitmap.width / 45f
+        val size = original.coerceIn(minimum, maxOf(minimum, bitmap.width / 20f))
+        Job(block.translation, area, dark, size)
     }
-    for ((text, area, dark) in jobs) drawText(canvas, text, area, font, dark, bitmap.width.toFloat() / minDivisor, bitmap.width / 18f)
+    for (job in jobs) drawText(canvas, job.text, job.area, font, job.dark, bitmap.width.toFloat() / minDivisor, job.size)
 
     val target = translatedFile(page)
     val part = File(target.path + ".part")
@@ -53,7 +64,7 @@ fun renderPage(page: Page, blocks: List<TextBlock>, font: String, minDivisor: In
 }
 
 private fun drawText(
-    canvas: Canvas, text: String, original: Rect, font: String, dark: Boolean, minSize: Float, maxSize: Float,
+    canvas: Canvas, text: String, original: Rect, font: String, dark: Boolean, minSize: Float, size: Float,
 ) {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(font, Typeface.BOLD) }
     val area = Rect(original)
@@ -65,14 +76,14 @@ private fun drawText(
     }
     fun fits(size: Float) = layout(size).height <= area.height() && words.all { paint.measureText(it) <= area.width() }
     // Narrow boxes (vertical source text) cannot hold words at a readable size: widen around the centre.
-    while (!fits(minSize) && area.width() < canvas.width / 2) {
+    while (!fits(size) && area.width() < canvas.width / 3) {
         area.inset(-maxOf(1, area.width() / 10), 0)
     }
     area.offset(maxOf(0, -area.left) - maxOf(0, area.right - canvas.width), 0)
-    // Largest size where the text fits, never below the minimum.
+    // Keep the original size; shrink only when the sentence does not fit, never below the minimum.
     var low = minSize
-    var high = maxOf(minSize, minOf(maxSize, area.height().toFloat()))
-    repeat(8) {
+    var high = size
+    if (fits(size)) low = size else repeat(8) {
         val mid = (low + high) / 2
         if (fits(mid)) low = mid else high = mid
     }

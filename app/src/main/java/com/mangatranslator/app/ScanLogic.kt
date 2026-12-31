@@ -53,3 +53,30 @@ fun <T> batches(items: List<T>, max: Int, size: (T) -> Int): List<List<T>> {
     }
     return result
 }
+
+/** Size of the original lettering in pixels (75th percentile of ink runs), or 0 if unclear. */
+fun glyphSize(pixels: IntArray, width: Int, height: Int): Int {
+    if (width < 3 || height < 3) return 0
+    fun lum(p: Int) = (((p shr 16) and 255) * 299 + ((p shr 8) and 255) * 587 + (p and 255) * 114) / 1000
+    val edge = pixels.indices
+        .filter { it < width || it >= pixels.size - width || it % width == 0 || it % width == width - 1 }
+        .map { lum(pixels[it]) }.sorted()
+    val background = edge[edge.size / 2]
+    fun typical(outer: Int, inner: Int, at: (Int, Int) -> Int): Int {
+        val runs = mutableListOf<Int>()
+        var run = 0
+        for (i in 0..outer) {
+            if (i < outer && (0 until inner).any { kotlin.math.abs(lum(at(i, it)) - background) > 80 }) run++
+            else {
+                if (run >= 5) runs += run
+                run = 0
+            }
+        }
+        runs.sort()
+        return if (runs.isEmpty()) 0 else runs[runs.size * 3 / 4]
+    }
+    // Horizontal text shows its size in the rows, vertical text in the columns: take the smaller.
+    val rows = typical(height, width) { y, x -> pixels[y * width + x] }
+    val columns = typical(width, height) { x, y -> pixels[y * width + x] }
+    return listOf(rows, columns).filter { it > 0 }.minOrNull() ?: 0
+}

@@ -127,16 +127,8 @@ class Scanner(private val model: File, var lang: String, private val tiny: Boole
                 tile.recycle()
             }
             val unique = suppress(found.sortedByDescending { it.box.area }) { it.box }
-            val gap = if (lang == "ja" || lang == "zh") "" else " "
-            // Blocks inside the same bubble become one dialogue.
-            val merged = readingOrder(unique, lang == "ja", decoder.width / 4) { it.box }
-                .groupBy { it.bubble ?: it.box }.values.map { group ->
-                    val union = group.map { it.box }.reduce { a, b ->
-                        TextBox(minOf(a.x1, b.x1), minOf(a.y1, b.y1), maxOf(a.x2, b.x2), maxOf(a.y2, b.y2))
-                    }
-                    Found(union, group.joinToString(gap) { it.text }, group.first().bubble)
-                }
-            return merged
+            // Blocks stay separate: merging by bubble joined neighbouring balloons and erased the art between them.
+            return readingOrder(unique, lang == "ja", decoder.width / 4) { it.box }
         } finally {
             decoder.recycle()
         }
