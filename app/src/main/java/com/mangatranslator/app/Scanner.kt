@@ -19,26 +19,33 @@ import java.net.URL
 import java.nio.FloatBuffer
 import java.security.MessageDigest
 
-private const val MODEL_URL =
+private const val DETECTOR_URL =
     "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/comictextdetector.pt.onnx"
-private const val MODEL_SHA = "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f"
-private const val MODEL_BYTES = 94669756L
+private const val DETECTOR_SHA = "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f"
+private const val MANGA_OCR = "https://huggingface.co/yifever/manga-ocr/resolve/b541bb94703ffc760c8590dece985fd1c0aeb750/onnx/"
+private const val VOCAB_URL = "https://huggingface.co/kha-white/manga-ocr-base/resolve/main/vocab.txt"
 private const val SIDE = 1024
 
+data class Found(val box: TextBox, val text: String, val bubble: TextBox?)
+
+fun downloadDetector(target: File, progress: (Long) -> Unit, checkCancel: () -> Unit) =
+    download(DETECTOR_URL, target, DETECTOR_SHA, progress, checkCancel)
+
 // shortcut: an interrupted download restarts from zero; add HTTP Range resume if that hurts.
-fun downloadModel(target: File, progress: (Long) -> Unit, checkCancel: () -> Unit) {
+private fun download(url: String, target: File, sha: String?, progress: (Long) -> Unit, checkCancel: () -> Unit) {
     target.parentFile?.mkdirs()
     val part = File(target.path + ".part")
-    val connection = URL(MODEL_URL).openConnection() as HttpURLConnection
+    val connection = URL(url).openConnection() as HttpURLConnection
     connection.connectTimeout = 15_000
     connection.readTimeout = 30_000
     try {
         check(connection.responseCode == 200) { "Unduhan gagal: HTTP ${connection.responseCode}" }
+        val length = connection.contentLengthLong
         val digest = MessageDigest.getInstance("SHA-256")
+        var total = 0L
         connection.inputStream.use { input ->
             part.outputStream().use { out ->
                 val buffer = ByteArray(64 * 1024)
-                var total = 0L
                 while (true) {
                     checkCancel()
                     val n = input.read(buffer)
@@ -46,11 +53,12 @@ fun downloadModel(target: File, progress: (Long) -> Unit, checkCancel: () -> Uni
                     out.write(buffer, 0, n)
                     digest.update(buffer, 0, n)
                     total += n
-                    progress(total * 100 / MODEL_BYTES)
+                    if (length > 0) progress(total * 100 / length)
                 }
             }
         }
-        check(digest.digest().joinToString("") { "%02x".format(it) } == MODEL_SHA) { "File model rusak, coba lagi" }
+        check(length <= 0 || total == length) { "Unduhan tidak lengkap" }
+        check(sha == null || digest.digest().joinToString("") { "%02x".format(it) } == sha) { "File model rusak, coba lagi" }
         check(part.renameTo(target)) { "Gagal menyimpan model" }
     } finally {
         part.delete()
@@ -58,15 +66,30 @@ fun downloadModel(target: File, progress: (Long) -> Unit, checkCancel: () -> Uni
     }
 }
 
-class Scanner(model: File, var lang: String) : Closeable {
+class Scanner(private val model: File, var lang: String, private val status: (String) -> Unit) : Closeable {
     private val env = OrtEnvironment.getEnvironment()
     private val session = env.createSession(model.path, OrtSession.SessionOptions())
     private val recognizers = mutableMapOf<String, TextRecognizer>()
 
-    fun scan(path: String, checkCancel: () -> Unit): List<Pair<TextBox, String>> {
+    private var mangaOcr: MangaOcr? = null
+
+    private fun japanese(checkCancel: () -> Unit): MangaOcr = mangaOcr ?: run {
+        val dir = File(model.parentFile, "manga-ocr")
+        for ((name, url) in listOf(
+            "encoder.onnx" to MANGA_OCR + "encoder_model_quantized.onnx",
+            "decoder.onnx" to MANGA_OCR + "decoder_model_quantized.onnx",
+            "vocab.txt" to VOCAB_URL,
+        )) {
+            val file = File(dir, name)
+            if (!file.exists()) download(url, file, null, { status("Mengunduh $name $it%") }, checkCancel)
+        }
+        MangaOcr(env, dir).also { mangaOcr = it }
+    }
+
+    fun scan(path: String, checkCancel: () -> Unit): List<Found> {
         @Suppress("DEPRECATION")
         val decoder = checkNotNull(BitmapRegionDecoder.newInstance(path, false)) { "Gambar tidak terbaca" }
-        val found = mutableListOf<Pair<TextBox, String>>()
+        val found = mutableListOf<Found>()
         try {
             val options = BitmapFactory.Options().apply {
                 inSampleSize = 1
@@ -82,17 +105,34 @@ class Scanner(model: File, var lang: String) : Closeable {
                         listOf("ja", "zh", "ko", "en").joinToString(" ") { read(tile, box, it) }
                     })
                 }
+                val pixels = IntArray(tile.width * tile.height)
+                tile.getPixels(pixels, 0, tile.width, 0, 0, tile.width, tile.height)
+                val gray = ByteArray(pixels.size) { ((Color.red(pixels[it]) + Color.green(pixels[it]) * 2 + Color.blue(pixels[it])) / 4).toByte() }
+                fun page(b: TextBox) = TextBox(b.x1 * s, b.y1 * s + top, b.x2 * s, b.y2 * s + top)
                 for (box in boxes) {
                     checkCancel()
-                    val text = read(tile, box, lang).trim()
+                    val text = if (lang == "ja") {
+                        japanese(checkCancel).read(Bitmap.createBitmap(tile, box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1), checkCancel)
+                    } else read(tile, box, lang).trim()
                     if (text.isNotEmpty()) {
-                        found += TextBox(box.x1 * s, box.y1 * s + top, box.x2 * s, box.y2 * s + top) to text
+                        val bubble = NativeCore.findBubble(gray, tile.width, tile.height, intArrayOf(box.x1, box.y1, box.x2, box.y2))
+                            ?.let { page(TextBox(it[0], it[1], it[2], it[3])) }
+                        found += Found(page(box), text, bubble)
                     }
                 }
                 tile.recycle()
             }
-            val unique = suppress(found.sortedByDescending { it.first.area }) { it.first }
-            return readingOrder(unique, lang == "ja", decoder.width / 4) { it.first }
+            val unique = suppress(found.sortedByDescending { it.box.area }) { it.box }
+            val gap = if (lang == "ja" || lang == "zh") "" else " "
+            // Blocks inside the same bubble become one dialogue.
+            val merged = readingOrder(unique, lang == "ja", decoder.width / 4) { it.box }
+                .groupBy { it.bubble ?: it.box }.values.map { group ->
+                    val union = group.map { it.box }.reduce { a, b ->
+                        TextBox(minOf(a.x1, b.x1), minOf(a.y1, b.y1), maxOf(a.x2, b.x2), maxOf(a.y2, b.y2))
+                    }
+                    Found(union, group.joinToString(gap) { it.text }, group.first().bubble)
+                }
+            return merged
         } finally {
             decoder.recycle()
         }
@@ -145,6 +185,7 @@ class Scanner(model: File, var lang: String) : Closeable {
 
     override fun close() {
         recognizers.values.forEach { it.close() }
+        mangaOcr?.close()
         session.close()
     }
 }

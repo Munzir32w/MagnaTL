@@ -26,13 +26,21 @@ data class Page(@PrimaryKey(autoGenerate = true) val id: Long = 0, val comicId: 
     indices = [Index("pageId")],
 )
 data class TextBlock(@PrimaryKey(autoGenerate = true) val id: Long = 0, val pageId: Long, val position: Int,
-    val x1: Int, val y1: Int, val x2: Int, val y2: Int, val text: String)
+    val x1: Int, val y1: Int, val x2: Int, val y2: Int, val text: String,
+    val bx1: Int = 0, val by1: Int = 0, val bx2: Int = 0, val by2: Int = 0)
 
 val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
     override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `Page` ADD COLUMN `ocrDone` INTEGER NOT NULL DEFAULT 0")
         db.execSQL("CREATE TABLE IF NOT EXISTS `TextBlock` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `pageId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `x1` INTEGER NOT NULL, `y1` INTEGER NOT NULL, `x2` INTEGER NOT NULL, `y2` INTEGER NOT NULL, `text` TEXT NOT NULL, FOREIGN KEY(`pageId`) REFERENCES `Page`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_TextBlock_pageId` ON `TextBlock` (`pageId`)")
+    }
+}
+
+val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        for (c in listOf("bx1", "by1", "bx2", "by2"))
+            db.execSQL("ALTER TABLE `TextBlock` ADD COLUMN `$c` INTEGER NOT NULL DEFAULT 0")
     }
 }
 
@@ -74,7 +82,7 @@ interface ComicDao {
     }
 }
 
-@Database(entities = [Comic::class, Page::class, TextBlock::class], version = 2, exportSchema = false)
+@Database(entities = [Comic::class, Page::class, TextBlock::class], version = 3, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ComicDao
 }

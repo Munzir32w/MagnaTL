@@ -15,7 +15,7 @@ import java.io.File
 import java.util.UUID
 
 class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
-    val dao = Room.databaseBuilder(app, AppDb::class.java, "library.db").addMigrations(MIGRATION_1_2).build().dao()
+    val dao = Room.databaseBuilder(app, AppDb::class.java, "library.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().dao()
     val comics = dao.comics().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     var busy by mutableStateOf(false)
         private set
@@ -67,19 +67,18 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         message = "Menyiapkan..."
         job = viewModelScope.launch {
             try {
-                withContext(Dispatchers.Default) {
-                    if (!model.exists()) withContext(Dispatchers.IO) {
-                        downloadModel(model, { message = "Mengunduh model $it%" }, { ensureActive() })
-                    }
+                withContext(Dispatchers.IO) {
+                    if (!model.exists()) downloadDetector(model, { message = "Mengunduh model $it%" }, { ensureActive() })
                     val pages = dao.pageList(comic.id)
-                    Scanner(model, comic.sourceLang).use { scanner ->
+                    Scanner(model, comic.sourceLang, { message = it }).use { scanner ->
                         pages.forEachIndexed { i, page ->
                             ensureActive()
                             message = "Memindai ${i + 1}/${pages.size}"
                             if (!page.ocrDone) {
                                 val found = scanner.scan(page.path) { ensureActive() }
-                                dao.saveBlocks(page.id, found.mapIndexed { n, (box, text) ->
-                                    TextBlock(pageId = page.id, position = n, x1 = box.x1, y1 = box.y1, x2 = box.x2, y2 = box.y2, text = text)
+                                dao.saveBlocks(page.id, found.mapIndexed { n, (box, text, bubble) ->
+                                    TextBlock(pageId = page.id, position = n, x1 = box.x1, y1 = box.y1, x2 = box.x2, y2 = box.y2, text = text,
+                                        bx1 = bubble?.x1 ?: 0, by1 = bubble?.y1 ?: 0, bx2 = bubble?.x2 ?: 0, by2 = bubble?.y2 ?: 0)
                                 })
                             }
                             dao.setScan(comic.id, scanner.lang, "Dipindai ${i + 1}/${pages.size}")

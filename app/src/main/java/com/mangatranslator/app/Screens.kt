@@ -139,6 +139,8 @@ private fun TextScreen(vm: LibraryViewModel, page: Page, close: () -> Unit) {
             Canvas(Modifier.fillMaxSize()) {
                 val s = this.size.width / size.outWidth
                 blocks.forEach {
+                    drawRect(Color.Blue, Offset(it.bx1 * s, it.by1 * s), Size((it.bx2 - it.bx1) * s, (it.by2 - it.by1) * s),
+                        style = Stroke(1.dp.toPx()))
                     drawRect(Color.Red, Offset(it.x1 * s, it.y1 * s), Size((it.x2 - it.x1) * s, (it.y2 - it.y1) * s),
                         style = Stroke(2.dp.toPx()))
                 }

@@ -5,4 +5,7 @@ object NativeCore {
 
     /** boxes = [left, top, right, bottom, ...]. Returns null for invalid size. */
     external fun buildMask(width: Int, height: Int, boxes: IntArray, padding: Int): ByteArray?
+
+    /** Bounds [l, t, r, b] of the white bubble around box, or null if there is none. */
+    external fun findBubble(gray: ByteArray, width: Int, height: Int, box: IntArray): IntArray?
 }
