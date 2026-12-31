@@ -33,6 +33,9 @@ class Settings(context: Context) {
     var fastJapanese: Boolean
         get() = prefs.getBoolean("fastJa", true)
         set(value) = prefs.edit().putBoolean("fastJa", value).apply()
+    var autoTranslate: Boolean
+        get() = prefs.getBoolean("auto", true)
+        set(value) = prefs.edit().putBoolean("auto", value).apply()
     var model: String
         get() = prefs.getString("model", "gemini-3.5-flash-lite")!!
         set(value) = prefs.edit().putString("model", value).apply()

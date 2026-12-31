@@ -96,11 +96,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                             ensureActive()
                             message = "Memindai ${i + 1}/${pages.size}"
                             if (!page.ocrDone) {
-                                val found = scanner.scan(page.path) { ensureActive() }
-                                dao.saveBlocks(page.id, found.mapIndexed { n, (box, text, bubble) ->
-                                    TextBlock(pageId = page.id, position = n, x1 = box.x1, y1 = box.y1, x2 = box.x2, y2 = box.y2, text = text,
-                                        bx1 = bubble?.x1 ?: 0, by1 = bubble?.y1 ?: 0, bx2 = bubble?.x2 ?: 0, by2 = bubble?.y2 ?: 0)
-                                })
+                                scanPage(scanner, page) { ensureActive() }
                             }
                             dao.setScan(comic.id, scanner.lang, "Dipindai ${i + 1}/${pages.size}")
                         }
@@ -131,6 +127,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                                 val all = dao.blockList(page.id)
                                 try {
                                     renderPage(page, all, settings.font)
+                                    renderedVersion++
                                     done++
                                 } catch (e: Exception) {
                                     failed++
@@ -157,6 +154,99 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             } finally {
                 busy = false
             }
+        }
+    }
+
+    private suspend fun scanPage(scanner: Scanner, page: Page, checkCancel: () -> Unit) {
+        val found = scanner.scan(page.path, checkCancel)
+        dao.saveBlocks(page.id, found.mapIndexed { n, (box, text, bubble) ->
+            TextBlock(pageId = page.id, position = n, x1 = box.x1, y1 = box.y1, x2 = box.x2, y2 = box.y2, text = text,
+                bx1 = bubble?.x1 ?: 0, by1 = bubble?.y1 ?: 0, bx2 = bubble?.x2 ?: 0, by2 = bubble?.y2 ?: 0)
+        })
+    }
+
+    @Volatile var readingPage = 0
+    var renderedVersion by mutableIntStateOf(0)
+        private set
+    private var live = false
+
+    /** Translate while reading: the open page first, then the next three. */
+    fun startLive(comic: Comic) {
+        if (busy && !live) return // a full run is active and already refreshes the reader
+        if (settings.provider == "gemini" && settings.apiKey.isBlank()) {
+            message = "Isi Gemini API key di Settings"
+            return
+        }
+        val previous = job
+        live = true
+        busy = true
+        job = viewModelScope.launch {
+            previous?.join()
+            var scanner: Scanner? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    val target = settings.target
+                    if (comic.targetLang != target) {
+                        dao.clearTranslations(comic.id)
+                        removeRendered(comic)
+                    }
+                    val translator = translator()
+                    val failed = mutableSetOf<Long>()
+                    while (true) {
+                        ensureActive()
+                        val pages = dao.pageList(comic.id)
+                        val page = pages.drop(readingPage).take(4).firstOrNull { it.id !in failed && !translatedFile(it).exists() }
+                        if (page == null) {
+                            message = if (failed.isEmpty()) "" else "${failed.size} halaman gagal"
+                            delay(500)
+                            continue
+                        }
+                        message = "Memproses halaman ${page.position + 1}"
+                        try {
+                            val active = scanner ?: run {
+                                if (!model.exists()) downloadDetector(model, { message = "Mengunduh model $it%" }, { ensureActive() })
+                                Scanner(model, comic.sourceLang, settings.fastJapanese, { message = it }).also { scanner = it }
+                            }
+                            if (!page.ocrDone) scanPage(active, page) { ensureActive() }
+                            val todo = dao.blockList(page.id).filter { it.translation.isEmpty() }
+                            if (todo.isNotEmpty()) {
+                                val result = withRetry { translator.translate(todo.map { it.text }, active.lang, target) }
+                                dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
+                            }
+                            renderPage(page, dao.blockList(page.id), settings.font)
+                            val done = pages.count { translatedFile(it).exists() }
+                            dao.setScan(comic.id, active.lang, comic.status)
+                            dao.setTranslation(comic.id, target, "Diterjemahkan $done/${pages.size}", done * 100 / pages.size)
+                            renderedVersion++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (e is HttpError && e.code in listOf(400, 401, 403, 404)) throw e
+                            failed += page.id
+                            message = "Gagal: ${e.message}"
+                        } catch (e: OutOfMemoryError) {
+                            failed += page.id
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "Gagal: ${e.message}"
+            } finally {
+                scanner?.close()
+                if (job === coroutineContext[Job]) {
+                    busy = false
+                    live = false
+                }
+            }
+        }
+    }
+
+    fun stopLive() {
+        if (live) {
+            job?.cancel()
+            message = ""
         }
     }
 

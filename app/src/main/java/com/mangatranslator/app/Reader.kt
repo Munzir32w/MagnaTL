@@ -57,7 +57,15 @@ fun ReaderScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
         val page = index.coerceIn(0, pages.lastIndex)
         scope.launch { if (target == "vertical") list.scrollToItem(page) else pager.scrollToPage(page) }
     }
-    LaunchedEffect(shown) { prefs.edit().putInt("page$id", shown).apply() }
+    var auto by remember { mutableStateOf(vm.settings.autoTranslate) }
+    DisposableEffect(auto) {
+        vm.readingPage = shown
+        if (auto) vm.startLive(comic)
+        onDispose { vm.stopLive() }
+    }
+    LaunchedEffect(shown) {
+        vm.readingPage = shown
+        prefs.edit().putInt("page$id", shown).apply() }
 
     val insets = remember { WindowCompat.getInsetsController((view.context as Activity).window, view) }
     LaunchedEffect(bars) {
@@ -86,7 +94,7 @@ fun ReaderScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
                             BitmapFactory.decodeFile(page.path, o)
                             if (o.outHeight > 0) o.outWidth.toFloat() / o.outHeight else 0.7f
                         }
-                        PageImage(page, original, Modifier.fillMaxWidth().aspectRatio(ratio))
+                        PageImage(page, original, vm.renderedVersion, Modifier.fillMaxWidth().aspectRatio(ratio))
                     }
                 }
             }
@@ -94,7 +102,7 @@ fun ReaderScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
             var scale by remember { mutableFloatStateOf(1f) }
             var offset by remember { mutableStateOf(Offset.Zero) }
             LaunchedEffect(pager.currentPage) { if (pager.currentPage != index) { scale = 1f; offset = Offset.Zero } }
-            PageImage(pages[index], original, Modifier.fillMaxSize().clipToBounds()
+            PageImage(pages[index], original, vm.renderedVersion, Modifier.fillMaxSize().clipToBounds()
                 .pointerInput(Unit) {
                     detectTapGestures(onTap = { bars = !bars }, onDoubleTap = {
                         scale = if (scale > 1f) 1f else 2.5f
@@ -125,6 +133,10 @@ fun ReaderScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
             }
             Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 Column(Modifier.navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    TextButton({ auto = !auto; vm.settings.autoTranslate = auto }) {
+                        Text("Terjemah otomatis: ${if (auto) "aktif" else "mati"}")
+                    }
+                    if (vm.message.isNotEmpty()) Text(vm.message)
                     if (pages.size > 1) Slider(shown.toFloat(), { go(it.roundToInt()) }, valueRange = 0f..pages.lastIndex.toFloat())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton({ go(shown - 1) }, enabled = shown > 0) { Text("Sebelumnya") }
@@ -138,7 +150,8 @@ fun ReaderScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
 }
 
 @Composable
-private fun PageImage(page: Page, original: Boolean, modifier: Modifier) {
+// version changes when a page finishes, so the image switches to the translation.
+private fun PageImage(page: Page, original: Boolean, version: Int, modifier: Modifier) {
     val rendered = translatedFile(page)
     AsyncImage(if (original || !rendered.exists()) File(page.path) else rendered, "Halaman ${page.position + 1}", modifier)
 }
