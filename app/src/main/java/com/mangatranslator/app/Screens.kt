@@ -109,7 +109,7 @@ fun DetailScreen(vm: LibraryViewModel, id: Long, close: () -> Unit) {
             title = { Text("Halaman ${page.position + 1}") },
             confirmButton = {
                 Row {
-                    TextButton({ viewing = page.id; selected = null }) { Text("Lihat teks") }
+                    TextButton({ viewing = page.id; selected = null }) { Text("Lihat halaman") }
                     TextButton({ vm.update(comic.copy(cover = page.path)); selected = null }) { Text("Jadikan cover") }
                 }
             },
@@ -137,10 +137,16 @@ private fun TextScreen(vm: LibraryViewModel, page: Page, close: () -> Unit) {
         BitmapFactory.Options().apply { inJustDecodeBounds = true; BitmapFactory.decodeFile(page.path, this) }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        TextButton(close) { Text("Kembali") }
+        var original by remember { mutableStateOf(false) }
+        val rendered = translatedFile(page)
+        val showOriginal = original || !rendered.exists()
+        Row {
+            TextButton(close) { Text("Kembali") }
+            if (rendered.exists()) TextButton({ original = !original }) { Text(if (original) "Lihat terjemahan" else "Lihat asli") }
+        }
         Box(Modifier.fillMaxWidth().aspectRatio(size.outWidth.toFloat() / size.outHeight)) {
-            AsyncImage(File(page.path), null, Modifier.fillMaxSize())
-            Canvas(Modifier.fillMaxSize()) {
+            AsyncImage(if (showOriginal) File(page.path) else rendered, null, Modifier.fillMaxSize())
+            if (showOriginal) Canvas(Modifier.fillMaxSize()) {
                 val s = this.size.width / size.outWidth
                 blocks.forEach {
                     drawRect(Color.Blue, Offset(it.bx1 * s, it.by1 * s), Size((it.bx2 - it.bx1) * s, (it.by2 - it.by1) * s),

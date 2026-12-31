@@ -88,9 +88,88 @@ pub extern "system" fn Java_com_mangatranslator_app_NativeCore_findBubble<'l>(
     run().unwrap_or(std::ptr::null_mut())
 }
 
+pub fn clean_region(px: &mut [i32], w: usize, h: usize) -> bool {
+    if w < 3 || h < 3 || w.checked_mul(h) != Some(px.len()) {
+        return false;
+    }
+    let lum = |p: i32| (((p >> 16) & 255) * 299 + ((p >> 8) & 255) * 587 + (p & 255) * 114) / 1000;
+    let inner = |x: usize, y: usize| x > 0 && y > 0 && x < w - 1 && y < h - 1;
+    let mut edge: Vec<i32> = (0..px.len()).filter(|&i| !inner(i % w, i / w)).map(|i| lum(px[i])).collect();
+    edge.sort_unstable();
+    let background = edge[edge.len() / 2];
+    if edge.iter().filter(|&&l| (l - background).abs() <= 32).count() * 10 < edge.len() * 7 {
+        return false;
+    }
+    let mut mask = vec![false; px.len()];
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            if (lum(px[y * w + x]) - background).abs() > 32 {
+                // grow by 2 px to catch anti-aliased edges; the outer ring stays untouched
+                for yy in y.saturating_sub(2).max(1)..=(y + 2).min(h - 2) {
+                    for xx in x.saturating_sub(2).max(1)..=(x + 2).min(w - 2) {
+                        mask[yy * w + xx] = true;
+                    }
+                }
+            }
+        }
+    }
+    // Fill from the outside in, each pixel taking the average of its already known neighbours.
+    let mut todo: Vec<usize> = (0..px.len()).filter(|&i| mask[i]).collect();
+    while !todo.is_empty() {
+        let filled: Vec<(usize, i32)> = todo
+            .iter()
+            .filter_map(|&i| {
+                let (mut r, mut g, mut b, mut n) = (0, 0, 0, 0);
+                for j in [i - 1, i + 1, i - w, i + w] {
+                    if !mask[j] {
+                        r += (px[j] >> 16) & 255;
+                        g += (px[j] >> 8) & 255;
+                        b += px[j] & 255;
+                        n += 1;
+                    }
+                }
+                (n > 0).then(|| (i, (0xFF00_0000u32 as i32) | ((r / n) << 16) | ((g / n) << 8) | (b / n)))
+            })
+            .collect();
+        for (i, color) in filled {
+            px[i] = color;
+            mask[i] = false;
+        }
+        todo.retain(|&i| mask[i]);
+    }
+    true
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mangatranslator_app_NativeCore_cleanRegion<'l>(
+    env: JNIEnv<'l>, _this: JObject<'l>, pixels: JIntArray<'l>, width: jint, height: jint,
+) -> jni::sys::jboolean {
+    let run = || -> Option<bool> {
+        let mut data = vec![0i32; env.get_array_length(&pixels).ok()? as usize];
+        env.get_int_array_region(&pixels, 0, &mut data).ok()?;
+        let cleaned = clean_region(&mut data, width.try_into().ok()?, height.try_into().ok()?);
+        if cleaned {
+            env.set_int_array_region(&pixels, 0, &data).ok()?;
+        }
+        Some(cleaned)
+    };
+    run().unwrap_or(false) as jni::sys::jboolean
+}
+
 #[cfg(test)]
 mod tests {
     use super::build_mask;
+
+    #[test]
+    fn cleans_plain_background_only() {
+        let (white, black) = (-1i32, 0xFF00_0000u32 as i32);
+        let mut img = vec![white; 81];
+        img[40] = black;
+        assert!(super::clean_region(&mut img, 9, 9));
+        assert!(img.iter().all(|&p| p == white));
+        let mut busy: Vec<i32> = (0..81).map(|i| if i % 2 == 0 { white } else { black }).collect();
+        assert!(!super::clean_region(&mut busy, 9, 9));
+    }
 
     #[test]
     fn bubble_inside_frame_only() {

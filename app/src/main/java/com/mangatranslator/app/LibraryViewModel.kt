@@ -58,7 +58,9 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     private val model = File(app.filesDir, "models/comictextdetector.onnx")
     val hasModel get() = model.exists()
 
-    fun setLanguage(comic: Comic, lang: String) { viewModelScope.launch { dao.resetScan(comic.id, lang) } }
+    fun setLanguage(comic: Comic, lang: String) { viewModelScope.launch { dao.resetScan(comic.id, lang); removeRendered(comic) } }
+
+    private suspend fun removeRendered(comic: Comic) = dao.pageList(comic.id).forEach { translatedFile(it).delete() }
 
     val settings = Settings(app)
 
@@ -68,6 +70,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     fun clearTranslations(comic: Comic) {
         viewModelScope.launch {
             dao.clearTranslations(comic.id)
+            removeRendered(comic)
             dao.setTranslation(comic.id, comic.targetLang, "Dipindai", 0)
             message = "Terjemahan dihapus"
         }
@@ -114,14 +117,19 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                         ensureActive()
                         message = "Menerjemahkan ${i + 1}/${pages.size}"
                         val todo = dao.blockList(page.id).filter { it.translation.isEmpty() }
-                        if (todo.isNotEmpty()) try {
-                            val result = withRetry { translator.translate(todo.map { it.text }, source, target) }
-                            dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
+                        try {
+                            if (todo.isNotEmpty()) {
+                                val result = withRetry { translator.translate(todo.map { it.text }, source, target) }
+                                dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
+                            }
+                            renderPage(page, dao.blockList(page.id), settings.font)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             // A bad key or model ID would fail every page, so stop.
                             if (e is HttpError && e.code in listOf(400, 401, 403, 404)) throw e
+                            failed++
+                        } catch (e: OutOfMemoryError) {
                             failed++
                         }
                         val done = i + 1 - failed
@@ -167,6 +175,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             if (comic.cover == page.path) dao.update(comic.copy(cover = next.path))
             dao.delete(page)
             File(page.path).delete()
+            translatedFile(page).delete()
         }
     }
 }

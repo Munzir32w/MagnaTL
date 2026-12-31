@@ -27,6 +27,9 @@ class Settings(context: Context) {
     var target: String
         get() = prefs.getString("target", "id")!!
         set(value) = prefs.edit().putString("target", value).apply()
+    var font: String
+        get() = prefs.getString("font", "casual")!!
+        set(value) = prefs.edit().putString("font", value).apply()
     var model: String
         get() = prefs.getString("model", "gemini-3.5-flash-lite")!!
         set(value) = prefs.edit().putString("model", value).apply()
@@ -64,11 +67,17 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
     var model by remember { mutableStateOf(settings.model) }
     var key by remember { mutableStateOf(settings.apiKey) }
     var saved by remember { mutableStateOf("") }
+    var font by remember { mutableStateOf(settings.font) }
+    val fonts = listOf("casual", "sans-serif-condensed", "sans-serif")
+    val names = listOf("Komik", "Ramping", "Biasa")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(8.dp)) {
         TextButton({ provider = if (provider == "gemini") "gtx" else "gemini"; settings.provider = provider }) {
             Text("Provider: ${if (provider == "gemini") "Gemini" else "Google GTX"}")
         }
         TextButton({ target = if (target == "id") "en" else "id"; settings.target = target }) { Text("Bahasa tujuan: $target") }
+        TextButton({ font = fonts[(fonts.indexOf(font) + 1) % fonts.size]; settings.font = font }) {
+            Text("Font: ${names[maxOf(0, fonts.indexOf(font))]}")
+        }
         if (provider == "gemini") {
             OutlinedTextField(key, { key = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("Gemini API key") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation())
