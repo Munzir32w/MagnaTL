@@ -235,7 +235,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                         dao.updateBlocks(todo.zip(result) { block, text -> block.copy(translation = text) })
                     }
                     for (page in group) {
-                        renderPage(page, dao.blockList(page.id), settings.font, settings.textDivisor)
+                        renderPage(page, dao.blockList(page.id), settings.textStyle)
                         renderedVersion++
                     }
                     limited = 0

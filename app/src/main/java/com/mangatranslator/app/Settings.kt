@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.security.KeyStore
+import kotlin.reflect.KProperty
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -44,10 +45,22 @@ class Settings(context: Context) {
     var autoTranslate: Boolean
         get() = prefs.getBoolean("auto", true)
         set(value) = prefs.edit().putBoolean("auto", value).apply()
-    /** Minimum text size is page width divided by this. */
-    var textDivisor: Int
-        get() = prefs.getInt("minDivisor", 60)
-        set(value) = prefs.edit().putInt("minDivisor", value).apply()
+    var textScale by FloatPref("textScale", 1f)
+    var minSize by FloatPref("minSize", 1.2f)
+    var maxSize by FloatPref("maxSize", 2.2f)
+    var lineSpacing by FloatPref("lineSpacing", 0.9f)
+    var letterSpacing by FloatPref("letterSpacing", 0f)
+    val textStyle get() = TextStyle(font, textScale, minSize, maxOf(minSize, maxSize), lineSpacing, letterSpacing)
+
+    private inner class FloatPref(private val name: String, private val default: Float) {
+        operator fun getValue(owner: Any?, property: KProperty<*>) = prefs.getFloat(name, default)
+        operator fun setValue(owner: Any?, property: KProperty<*>, value: Float) = prefs.edit().putFloat(name, value).apply()
+    }
+
+    fun resetText() = prefs.edit().apply {
+        listOf("textScale", "minSize", "maxSize", "lineSpacing", "letterSpacing").forEach { remove(it) }
+    }.apply()
+
     var model: String
         get() = prefs.getString("model$suffix", defaultModel)!!
         set(value) = prefs.edit().putString("model$suffix", value).apply()
@@ -85,10 +98,12 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
     var model by remember { mutableStateOf(settings.model) }
     var key by remember { mutableStateOf(settings.apiKey) }
     var saved by remember { mutableStateOf("") }
-    var divisor by remember { mutableIntStateOf(settings.textDivisor) }
-    val files = LocalContext.current.filesDir
+    var resets by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val files = context.filesDir
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
     // Rendered pages are rebuilt from the cached translation, without new API requests.
-    fun discardRendered() = files.walk().filter { it.name.endsWith(".v2.jpg") }.forEach { it.delete() }
+    fun discardRendered() = files.walk().filter { it.name.endsWith(".v3.jpg") }.forEach { it.delete() }
     var fast by remember { mutableStateOf(settings.fastJapanese) }
     var font by remember { mutableStateOf(settings.font) }
     val fonts = listOf("casual", "sans-serif-condensed", "sans-serif")
@@ -110,11 +125,14 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
         TextButton({ fast = !fast; settings.fastJapanese = fast }) {
             Text("OCR Jepang: ${if (fast) "Cepat (33 MB)" else "manga-ocr (112 MB)"}")
         }
-        TextButton({
-            divisor = when (divisor) { 75 -> 60; 60 -> 45; else -> 75 }
-            settings.textDivisor = divisor
-            discardRendered()
-        }) { Text("Teks minimum: ${when (divisor) { 75 -> "Kecil"; 60 -> "Sedang"; else -> "Besar" }}") }
+        androidx.compose.runtime.key(resets) {
+            Adjust("Ukuran teks", settings.textScale, 0.6f..1.4f, { "${(it * 100).toInt()}%" }) { settings.textScale = it; discardRendered() }
+            Adjust("Ukuran minimum", settings.minSize, 0.6f..2.5f, { "%.1f".format(it) }) { settings.minSize = it; discardRendered() }
+            Adjust("Ukuran maksimum", settings.maxSize, 1.2f..5f, { "%.1f".format(it) }) { settings.maxSize = it; discardRendered() }
+            Adjust("Jarak baris", settings.lineSpacing, 0.7f..1.4f, { "%.2f".format(it) }) { settings.lineSpacing = it; discardRendered() }
+            Adjust("Jarak huruf", settings.letterSpacing, -0.05f..0.15f, { "%.2f".format(it) }) { settings.letterSpacing = it; discardRendered() }
+        }
+        TextButton({ settings.resetText(); discardRendered(); resets++ }) { Text("Kembalikan pengaturan teks") }
         if (provider != "gtx") {
             OutlinedTextField(key, { key = it; saved = "" }, Modifier.fillMaxWidth(), label = { Text("API key ${providers[provider]}") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation())
@@ -122,6 +140,14 @@ fun SettingsScreen(settings: Settings, coreOk: Boolean) {
             Button({ settings.apiKey = key.trim(); settings.model = model.trim(); saved = "Tersimpan" }) { Text("Simpan") }
             Text(saved)
         } else Text("Endpoint GTX tidak resmi. Bisa dibatasi atau berubah sewaktu-waktu.")
+        Text("Versi $version")
         Text("Rust core: ${if (coreOk) "aktif" else "gagal dimuat"}")
     }
+}
+
+@Composable
+private fun Adjust(label: String, initial: Float, range: ClosedFloatingPointRange<Float>, shown: (Float) -> String, save: (Float) -> Unit) {
+    var value by remember { mutableFloatStateOf(initial) }
+    Text("$label: ${shown(value)}")
+    Slider(value, { value = it }, valueRange = range, onValueChangeFinished = { save(value) })
 }

@@ -6,12 +6,17 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import java.io.File
 
-fun translatedFile(page: Page) = File(page.path + ".v2.jpg")
+fun translatedFile(page: Page) = File(page.path + ".v3.jpg")
 
-private class Job(val text: String, val area: Rect, val dark: Boolean, val size: Float)
+/** Sizes are percent of the page width; scale is relative to the original lettering. */
+data class TextStyle(
+    val font: String, val scale: Float, val minSize: Float, val maxSize: Float, val lineSpacing: Float, val letterSpacing: Float,
+)
+
+private class DrawJob(val text: String, val area: Rect, val maxWidth: Int, val dark: Boolean, val size: Float)
 
 /** Removes the original text and writes the translation into a new image next to the page. */
-fun renderPage(page: Page, blocks: List<TextBlock>, font: String, minDivisor: Int) {
+fun renderPage(page: Page, blocks: List<TextBlock>, style: TextStyle) {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(page.path, bounds)
     var sample = 1
@@ -49,12 +54,14 @@ fun renderPage(page: Page, blocks: List<TextBlock>, font: String, minDivisor: In
         val halfWidth = maxOf(box.width() * 6 / 5, bubble.width() * 3 / 4) / 2
         val halfHeight = maxOf(box.height() * 6 / 5, bubble.height() * 3 / 4) / 2
         val area = Rect(box.centerX() - halfWidth, box.centerY() - halfHeight, box.centerX() + halfWidth, box.centerY() + halfHeight)
-        val minimum = bitmap.width.toFloat() / minDivisor
-        val original = if (glyph > 0) glyph * factor else bitmap.width / 45f
-        val size = original.coerceIn(minimum, maxOf(minimum, bitmap.width / 20f))
-        Job(block.translation, area, dark, size)
+        val minimum = bitmap.width * style.minSize / 100
+        val original = if (glyph > 0) glyph * factor else bitmap.width * 0.018f
+        val size = (original * style.scale).coerceIn(minimum, maxOf(minimum, bitmap.width * style.maxSize / 100))
+        // Widening stays within the bubble, or close to the original box when there is none.
+        val maxWidth = maxOf(area.width(), if (bubble.isEmpty) box.width() * 3 / 2 else bubble.width() * 4 / 5)
+        DrawJob(block.translation, area, maxWidth, dark, size)
     }
-    for (job in jobs) drawText(canvas, job.text, job.area, font, job.dark, bitmap.width.toFloat() / minDivisor, job.size)
+    for (job in jobs) drawText(canvas, job, style, bitmap.width * style.minSize / 100)
 
     val target = translatedFile(page)
     val part = File(target.path + ".part")
@@ -63,21 +70,27 @@ fun renderPage(page: Page, blocks: List<TextBlock>, font: String, minDivisor: In
     check(part.renameTo(target)) { "Gagal menyimpan halaman" }
 }
 
-private fun drawText(
-    canvas: Canvas, text: String, original: Rect, font: String, dark: Boolean, minSize: Float, size: Float,
-) {
-    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(font, Typeface.BOLD) }
-    val area = Rect(original)
+private fun drawText(canvas: Canvas, job: DrawJob, style: TextStyle, minSize: Float) {
+    val text = job.text
+    val dark = job.dark
+    val size = job.size
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(style.font, Typeface.BOLD)
+        letterSpacing = style.letterSpacing
+    }
+    val area = Rect(job.area)
     val words = text.split(Regex("\\s+"))
     fun layout(size: Float): StaticLayout {
         paint.textSize = size
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, maxOf(1, area.width()))
-            .setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, style.lineSpacing)
+            .setIncludePad(false)
+            .build()
     }
     fun fits(size: Float) = layout(size).height <= area.height() && words.all { paint.measureText(it) <= area.width() }
-    // Narrow boxes (vertical source text) cannot hold words at a readable size: widen around the centre.
-    while (!fits(size) && area.width() < canvas.width / 3) {
-        area.inset(-maxOf(1, area.width() / 10), 0)
+    while (!fits(size) && area.width() < job.maxWidth) {
+        area.inset(-maxOf(1, area.width() / 20), 0)
     }
     area.offset(maxOf(0, -area.left) - maxOf(0, area.right - canvas.width), 0)
     // Keep the original size; shrink only when the sentence does not fit, never below the minimum.
